@@ -258,6 +258,7 @@ export default () => ({
     counterfactualBalances:
       process.env.FF_COUNTERFACTUAL_BALANCES?.toLowerCase() === 'true',
     users: process.env.FF_USERS?.toLowerCase() === 'true',
+    passkeys: process.env.FF_PASSKEYS?.toLowerCase() === 'true',
     hookHttpPostEvent:
       process.env.FF_HOOK_HTTP_POST_EVENT?.toLowerCase() === 'true',
     improvedAddressPoisoning:
@@ -398,6 +399,31 @@ export default () => ({
       process.env.REDIS_DISABLE_OFFLINE_QUEUE?.toString() === 'true',
     connectTimeout: process.env.REDIS_CONNECT_TIMEOUT || 10_000,
     keepAlive: process.env.REDIS_KEEP_ALIVE || 30_000,
+  },
+  passkeys: {
+    // Fail closed: no rpId is accepted unless configured
+    allowedRpIds: (process.env.PASSKEYS_ALLOWED_RP_IDS ?? '')
+      .split(',')
+      .map((rpId) => rpId.trim().toLowerCase())
+      .filter((rpId) => rpId.length > 0),
+    allowedChainIds: (process.env.PASSKEYS_ALLOWED_CHAIN_IDS ?? '84532')
+      .split(',')
+      .map((chainId) => chainId.trim())
+      .filter((chainId) => chainId.length > 0),
+    rateLimit: {
+      creation: {
+        max: parseInt(process.env.PASSKEYS_RATE_LIMIT_CREATION_MAX ?? `${10}`),
+        windowSeconds: parseInt(
+          process.env.PASSKEYS_RATE_LIMIT_CREATION_WINDOW_SECONDS ?? `${600}`,
+        ),
+      },
+      read: {
+        max: parseInt(process.env.PASSKEYS_RATE_LIMIT_READ_MAX ?? `${100}`),
+        windowSeconds: parseInt(
+          process.env.PASSKEYS_RATE_LIMIT_READ_WINDOW_SECONDS ?? `${60}`,
+        ),
+      },
+    },
   },
   relay: {
     baseUri:

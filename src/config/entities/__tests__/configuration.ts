@@ -158,6 +158,7 @@ export default (): ReturnType<typeof configuration> => ({
     auth: false,
     counterfactualBalances: false,
     users: false,
+    passkeys: false,
     hookHttpPostEvent: false,
     improvedAddressPoisoning: false,
     signatureVerification: {
@@ -247,6 +248,20 @@ export default (): ReturnType<typeof configuration> => ({
       process.env.REDIS_DISABLE_OFFLINE_QUEUE?.toString() === 'true',
     connectTimeout: process.env.REDIS_CONNECT_TIMEOUT || 10_000,
     keepAlive: process.env.REDIS_KEEP_ALIVE || 30_000,
+  },
+  passkeys: {
+    allowedRpIds: ['localhost'],
+    allowedChainIds: ['84532'],
+    rateLimit: {
+      creation: {
+        max: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
+      read: {
+        max: faker.number.int({ min: 100, max: 200 }),
+        windowSeconds: faker.number.int({ min: 100, max: 200 }),
+      },
+    },
   },
   relay: {
     baseUri: faker.internet.url({ appendSlash: false }),
