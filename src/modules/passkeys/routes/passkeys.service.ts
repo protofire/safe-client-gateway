@@ -11,12 +11,12 @@ import type { Passkey } from '@/modules/passkeys/datasources/entities/passkey.en
 import type {
   CreatePasskeyDto,
   GetPasskeyParams,
+  GetRawIdsBySignerParams,
 } from '@/modules/passkeys/routes/entities/passkey.dto.entity';
 
 @Injectable()
 export class PasskeysService {
   private readonly allowedRpIds: Array<string>;
-  private readonly allowedChainIds: Array<string>;
 
   public constructor(
     @Inject(IPasskeysRepository)
@@ -27,18 +27,12 @@ export class PasskeysService {
     this.allowedRpIds = configurationService.getOrThrow<Array<string>>(
       'passkeys.allowedRpIds',
     );
-    this.allowedChainIds = configurationService.getOrThrow<Array<string>>(
-      'passkeys.allowedChainIds',
-    );
   }
 
   public async create(
     dto: CreatePasskeyDto,
   ): Promise<{ created: boolean; passkey: Passkey }> {
     this.assertAllowedRpId(dto.rpId);
-    if (!this.allowedChainIds.includes(dto.chainId)) {
-      throw new BadRequestException('Unsupported chainId');
-    }
 
     const { created, passkey } = await this.passkeysRepository.insertOrGet({
       rpId: dto.rpId,
@@ -47,15 +41,13 @@ export class PasskeysService {
       x: dto.x,
       y: dto.y,
       verifiers: dto.verifiers,
-      chainId: dto.chainId,
     });
     if (
       !created &&
       (passkey.signerAddress !== dto.signerAddress ||
         passkey.x !== dto.x ||
         passkey.y !== dto.y ||
-        passkey.verifiers !== dto.verifiers ||
-        passkey.chainId !== dto.chainId)
+        passkey.verifiers !== dto.verifiers)
     ) {
       throw new ConflictException('Passkey already registered');
     }
@@ -69,6 +61,14 @@ export class PasskeysService {
       throw new NotFoundException('Passkey not found');
     }
     return passkey;
+  }
+
+  public async getRawIdsBySigner(
+    args: GetRawIdsBySignerParams,
+  ): Promise<{ rawIds: Array<string> }> {
+    this.assertAllowedRpId(args.rpId);
+    const rawIds = await this.passkeysRepository.findRawIdsBySigner(args);
+    return { rawIds };
   }
 
   private assertAllowedRpId(rpId: string): void {

@@ -1,4 +1,5 @@
 import type { Server } from 'http';
+import { faker } from '@faker-js/faker';
 import request from 'supertest';
 import type { INestApplication } from '@nestjs/common';
 import { TestAppProvider } from '@/__tests__/test-app.provider';
@@ -143,6 +144,70 @@ describe('PasskeysController (integration)', () => {
       await request(app.getHttpServer())
         .get('/v1/passkeys/localhost/AR')
         .expect(400);
+    });
+  });
+
+  describe('GET /v1/passkeys/:rpId/by-signer/:signerAddress', () => {
+    // Other tests share the signer addresses of the vectors, so only membership is checked.
+    it('should return 200 with every rawId of the passkey signer', async () => {
+      const first = build();
+      const second = build();
+      const other = build(PASSKEY_VECTORS[1]);
+      for (const dto of [first, second, other]) {
+        await request(app.getHttpServer())
+          .post('/v1/passkeys')
+          .send(dto)
+          .expect(201);
+      }
+
+      await request(app.getHttpServer())
+        .get(`/v1/passkeys/localhost/by-signer/${first.signerAddress}`)
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.rawIds).toEqual(
+            expect.arrayContaining([first.rawId, second.rawId]),
+          );
+          expect(body.rawIds).not.toContain(other.rawId);
+        });
+    });
+
+    it('should find a record stored checksummed by a lowercase address', async () => {
+      const dto = build();
+      await request(app.getHttpServer())
+        .post('/v1/passkeys')
+        .send(dto)
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .get(
+          `/v1/passkeys/localhost/by-signer/${dto.signerAddress.toLowerCase()}`,
+        )
+        .expect(200)
+        .expect(({ body }) => expect(body.rawIds).toContain(dto.rawId));
+    });
+
+    it('should return 200 with an empty list when nothing is stored', async () => {
+      await request(app.getHttpServer())
+        .get(
+          `/v1/passkeys/localhost/by-signer/${faker.finance.ethereumAddress()}`,
+        )
+        .expect(200)
+        .expect({ rawIds: [] });
+    });
+
+    it('should return 400 for a value that is not an address', async () => {
+      await request(app.getHttpServer())
+        .get('/v1/passkeys/localhost/by-signer/0x1234')
+        .expect(400);
+    });
+
+    it('should return 400 for an rpId that is not allowed', async () => {
+      await request(app.getHttpServer())
+        .get(
+          `/v1/passkeys/evil.com/by-signer/${PASSKEY_VECTORS[0].signerAddress}`,
+        )
+        .expect(400)
+        .expect(({ body }) => expect(body.message).toBe('Unsupported rpId'));
     });
   });
 });

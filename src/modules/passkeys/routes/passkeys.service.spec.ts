@@ -14,6 +14,7 @@ import {
 const mockPasskeysRepository = {
   insertOrGet: jest.fn(),
   findOne: jest.fn(),
+  findRawIdsBySigner: jest.fn(),
 } as jest.MockedObjectDeep<IPasskeysRepository>;
 
 const mockConfigurationService = {
@@ -27,7 +28,6 @@ describe('PasskeysService', () => {
     jest.resetAllMocks();
     mockConfigurationService.getOrThrow.mockImplementation((key) => {
       if (key === 'passkeys.allowedRpIds') return ['localhost'];
-      if (key === 'passkeys.allowedChainIds') return ['84532'];
       throw new Error(`Unexpected key ${key}`);
     });
     service = new PasskeysService(
@@ -71,7 +71,6 @@ describe('PasskeysService', () => {
       ['x', PASSKEY_VECTORS[1].x],
       ['y', PASSKEY_VECTORS[1].y],
       ['verifiers', '0x1'],
-      ['chainId', '1'],
     ])(
       'should throw a conflict if the stored %s differs',
       async (key, value) => {
@@ -94,19 +93,8 @@ describe('PasskeysService', () => {
       expect(mockPasskeysRepository.insertOrGet).not.toHaveBeenCalled();
     });
 
-    it('should reject a chainId that is not allowed', async () => {
-      const dto = createPasskeyDtoBuilder().with('chainId', '1').build();
-
-      await expect(service.create(dto)).rejects.toThrow(
-        new BadRequestException('Unsupported chainId'),
-      );
-      expect(mockPasskeysRepository.insertOrGet).not.toHaveBeenCalled();
-    });
-
     it('should reject every rpId when the allowlist is empty', async () => {
-      mockConfigurationService.getOrThrow.mockImplementation((key) =>
-        key === 'passkeys.allowedRpIds' ? [] : ['84532'],
-      );
+      mockConfigurationService.getOrThrow.mockReturnValue([]);
       service = new PasskeysService(
         mockPasskeysRepository,
         mockConfigurationService,
@@ -146,6 +134,37 @@ describe('PasskeysService', () => {
         service.get({ rpId: 'evil.com', rawId: 'AQ' }),
       ).rejects.toThrow(BadRequestException);
       expect(mockPasskeysRepository.findOne).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getRawIdsBySigner', () => {
+    const { signerAddress } = PASSKEY_VECTORS[0];
+
+    it('should return every credential id of the passkey signer', async () => {
+      mockPasskeysRepository.findRawIdsBySigner.mockResolvedValue(['AQ', 'Ag']);
+
+      await expect(
+        service.getRawIdsBySigner({ rpId: 'localhost', signerAddress }),
+      ).resolves.toEqual({ rawIds: ['AQ', 'Ag'] });
+      expect(mockPasskeysRepository.findRawIdsBySigner).toHaveBeenCalledWith({
+        rpId: 'localhost',
+        signerAddress,
+      });
+    });
+
+    it('should return an empty list when nothing is stored', async () => {
+      mockPasskeysRepository.findRawIdsBySigner.mockResolvedValue([]);
+
+      await expect(
+        service.getRawIdsBySigner({ rpId: 'localhost', signerAddress }),
+      ).resolves.toEqual({ rawIds: [] });
+    });
+
+    it('should reject an rpId that is not allowed', async () => {
+      await expect(
+        service.getRawIdsBySigner({ rpId: 'evil.com', signerAddress }),
+      ).rejects.toThrow(new BadRequestException('Unsupported rpId'));
+      expect(mockPasskeysRepository.findRawIdsBySigner).not.toHaveBeenCalled();
     });
   });
 });

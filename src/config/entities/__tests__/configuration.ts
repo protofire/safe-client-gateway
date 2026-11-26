@@ -251,7 +251,6 @@ export default (): ReturnType<typeof configuration> => ({
   },
   passkeys: {
     allowedRpIds: ['localhost'],
-    allowedChainIds: ['84532'],
     rateLimit: {
       creation: {
         max: faker.number.int({ min: 100, max: 200 }),

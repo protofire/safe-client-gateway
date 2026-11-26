@@ -150,4 +150,53 @@ describe('PasskeysRepository', () => {
       ).resolves.toEqual({ ...dto, createdAt: expect.any(Date) });
     });
   });
+
+  describe('findRawIdsBySigner', () => {
+    it('should return every rawId of the passkey signer', async () => {
+      const first = createPasskeyDtoBuilder().build();
+      const second = createPasskeyDtoBuilder().build();
+      const other = createPasskeyDtoBuilder(PASSKEY_VECTORS[1]).build();
+      for (const dto of [first, second, other]) {
+        await passkeysRepository.insertOrGet(dto);
+      }
+
+      const rawIds = await passkeysRepository.findRawIdsBySigner({
+        rpId: 'localhost',
+        signerAddress: first.signerAddress,
+      });
+
+      expect(rawIds.sort()).toEqual([first.rawId, second.rawId].sort());
+    });
+
+    it('should not return a record under another rpId', async () => {
+      const dto = createPasskeyDtoBuilder().with('rpId', 'example.com').build();
+      await passkeysRepository.insertOrGet(dto);
+
+      await expect(
+        passkeysRepository.findRawIdsBySigner({
+          rpId: 'localhost',
+          signerAddress: dto.signerAddress,
+        }),
+      ).resolves.toEqual([]);
+    });
+
+    it('should return an empty list when nothing is stored', async () => {
+      await expect(
+        passkeysRepository.findRawIdsBySigner({
+          rpId: 'localhost',
+          signerAddress: PASSKEY_VECTORS[0].signerAddress,
+        }),
+      ).resolves.toEqual([]);
+    });
+
+    it('should have an index on (rp_id, signer_address)', async () => {
+      const indexes: Array<{ indexdef: string }> = await dataSource.query(
+        `SELECT indexdef FROM pg_indexes WHERE tablename = 'passkeys'`,
+      );
+
+      expect(indexes).toContainEqual({
+        indexdef: expect.stringContaining('(rp_id, signer_address)'),
+      });
+    });
+  });
 });

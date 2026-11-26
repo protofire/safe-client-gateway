@@ -25,9 +25,12 @@ import {
   CreatePasskeyBody,
   CreatePasskeySchema,
   GetPasskeyParamsSchema,
+  GetRawIdsBySignerParamsSchema,
+  PasskeyRawIdsResponse,
   PasskeyResponse,
   type CreatePasskeyDto,
   type GetPasskeyParams,
+  type GetRawIdsBySignerParams,
 } from '@/modules/passkeys/routes/entities/passkey.dto.entity';
 import { PasskeysCreationRateLimitGuard } from '@/modules/passkeys/routes/guards/passkeys-creation-rate-limit.guard';
 import { PasskeysReadRateLimitGuard } from '@/modules/passkeys/routes/guards/passkeys-read-rate-limit.guard';
@@ -70,5 +73,23 @@ export class PasskeysController {
     params: GetPasskeyParams,
   ): Promise<PasskeyResponse> {
     return this.passkeysService.get(params);
+  }
+
+  @ApiOperation({
+    summary: 'Get rawIds by passkey signer',
+    description:
+      'Returns every rawId stored for the passkey signer under the rpId. The list is empty when nothing is stored.',
+  })
+  @ApiOkResponse({ type: PasskeyRawIdsResponse })
+  @ApiBadRequestResponse()
+  @Get(':rpId/by-signer/:signerAddress')
+  @UseGuards(PasskeysReadRateLimitGuard)
+  public async getRawIdsBySigner(
+    @Param(
+      new ValidationPipe(GetRawIdsBySignerParamsSchema, HttpStatus.BAD_REQUEST),
+    )
+    params: GetRawIdsBySignerParams,
+  ): Promise<PasskeyRawIdsResponse> {
+    return this.passkeysService.getRawIdsBySigner(params);
   }
 }

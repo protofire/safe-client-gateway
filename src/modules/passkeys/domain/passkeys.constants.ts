@@ -28,4 +28,3 @@ export const RAW_ID_MAX_BYTES = 1023;
 export const RAW_ID_MAX_LENGTH = 1364;
 export const COORDINATE_LENGTH = 66;
 export const VERIFIERS_MAX_LENGTH = 66;
-export const CHAIN_ID_MAX_LENGTH = 78;

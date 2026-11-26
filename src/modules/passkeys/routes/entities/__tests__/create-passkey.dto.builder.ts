@@ -28,6 +28,5 @@ export function createPasskeyDtoBuilder(
     .with('x', vector.x)
     .with('y', vector.y)
     .with('verifiers', '0x100c2b78104907f722dabac4c69f826a522b2754de4')
-    .with('signerAddress', vector.signerAddress)
-    .with('chainId', '84532');
+    .with('signerAddress', vector.signerAddress);
 }

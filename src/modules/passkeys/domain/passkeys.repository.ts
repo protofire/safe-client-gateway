@@ -1,5 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { InsertQueryBuilder, Repository } from 'typeorm';
+import type {
+  InsertQueryBuilder,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import { PostgresDatabaseService } from '@/datasources/db/v2/postgres-database.service';
 import { Passkey } from '@/modules/passkeys/datasources/entities/passkey.entity.db';
 import type { IPasskeysRepository } from '@/modules/passkeys/domain/passkeys.repository.interface';
@@ -15,6 +19,16 @@ export function buildInsertOrIgnoreQuery(
     .values(passkey)
     .orIgnore()
     .returning(['rpId']);
+}
+
+export function buildFindRawIdsBySignerQuery(
+  repository: Repository<Passkey>,
+  args: Pick<Passkey, 'rpId' | 'signerAddress'>,
+): SelectQueryBuilder<Passkey> {
+  return repository
+    .createQueryBuilder('passkey')
+    .select('passkey.rawId', 'rawId')
+    .where({ rpId: args.rpId, signerAddress: args.signerAddress });
 }
 
 @Injectable()
@@ -51,5 +65,17 @@ export class PasskeysRepository implements IPasskeysRepository {
     const repository =
       await this.postgresDatabaseService.getRepository(Passkey);
     return repository.findOneBy({ rpId: args.rpId, rawId: args.rawId });
+  }
+
+  public async findRawIdsBySigner(
+    args: Pick<Passkey, 'rpId' | 'signerAddress'>,
+  ): Promise<Array<string>> {
+    const repository =
+      await this.postgresDatabaseService.getRepository(Passkey);
+    const rows = await buildFindRawIdsBySignerQuery(
+      repository,
+      args,
+    ).getRawMany<Pick<Passkey, 'rawId'>>();
+    return rows.map((row) => row.rawId);
   }
 }

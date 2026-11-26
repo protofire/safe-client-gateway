@@ -1,7 +1,6 @@
-import { Column, Entity, PrimaryColumn } from 'typeorm';
+import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import type { Address, Hex } from 'viem';
 import {
-  CHAIN_ID_MAX_LENGTH,
   COORDINATE_LENGTH,
   RAW_ID_MAX_LENGTH,
   RP_ID_MAX_LENGTH,
@@ -9,6 +8,7 @@ import {
 } from '@/modules/passkeys/domain/passkeys.constants';
 
 @Entity('passkeys')
+@Index('idx_passkeys_rp_id_signer_address', ['rpId', 'signerAddress'])
 export class Passkey {
   @PrimaryColumn({
     name: 'rp_id',
@@ -37,9 +37,6 @@ export class Passkey {
 
   @Column({ type: 'varchar', length: VERIFIERS_MAX_LENGTH })
   verifiers!: string;
-
-  @Column({ name: 'chain_id', type: 'varchar', length: CHAIN_ID_MAX_LENGTH })
-  chainId!: string;
 
   @Column({
     name: 'created_at',

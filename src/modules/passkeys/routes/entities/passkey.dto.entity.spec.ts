@@ -1,6 +1,7 @@
 import {
   CreatePasskeySchema,
   GetPasskeyParamsSchema,
+  GetRawIdsBySignerParamsSchema,
 } from '@/modules/passkeys/routes/entities/passkey.dto.entity';
 import {
   createPasskeyDtoBuilder,
@@ -40,7 +41,15 @@ describe('CreatePasskeySchema', () => {
     );
   });
 
-  it.each(['rpId', 'rawId', 'x', 'y', 'verifiers', 'signerAddress', 'chainId'])(
+  it('should reject a chainId', () => {
+    const dto = createPasskeyDtoBuilder().build();
+
+    expect(
+      CreatePasskeySchema.safeParse({ ...dto, chainId: '84532' }).success,
+    ).toBe(false);
+  });
+
+  it.each(['rpId', 'rawId', 'x', 'y', 'verifiers', 'signerAddress'])(
     'should require %s',
     (key) => {
       const dto: Record<string, unknown> = {
@@ -149,17 +158,6 @@ describe('CreatePasskeySchema', () => {
     );
   });
 
-  it.each([['0x14a34'], ['abc'], [''], [84532]])(
-    'should reject chainId %s',
-    (chainId) => {
-      const dto = createPasskeyDtoBuilder().build();
-
-      expect(CreatePasskeySchema.safeParse({ ...dto, chainId }).success).toBe(
-        false,
-      );
-    },
-  );
-
   it('should not echo input values in issues', () => {
     const dto = createPasskeyDtoBuilder().build();
 
@@ -187,5 +185,30 @@ describe('GetPasskeyParamsSchema', () => {
     { rpId: 'a'.repeat(254), rawId: 'AQ' },
   ])('should reject %o', (params) => {
     expect(GetPasskeyParamsSchema.safeParse(params).success).toBe(false);
+  });
+});
+
+describe('GetRawIdsBySignerParamsSchema', () => {
+  const { signerAddress } = PASSKEY_VECTORS[0];
+
+  it.each([signerAddress.toLowerCase(), signerAddress])(
+    'should give the checksummed passkey signer address for %s',
+    (value) => {
+      expect(
+        GetRawIdsBySignerParamsSchema.safeParse({
+          rpId: 'LocalHost',
+          signerAddress: value,
+        }),
+      ).toEqual({ success: true, data: { rpId: 'localhost', signerAddress } });
+    },
+  );
+
+  it.each([
+    { rpId: 'localhost', signerAddress: '0x1234' },
+    { rpId: 'localhost', signerAddress: `0x${'g'.repeat(40)}` },
+    { rpId: 'localhost', signerAddress: 'not-an-address' },
+    { rpId: '', signerAddress },
+  ])('should reject %o', (params) => {
+    expect(GetRawIdsBySignerParamsSchema.safeParse(params).success).toBe(false);
   });
 });

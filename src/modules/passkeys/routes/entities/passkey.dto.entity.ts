@@ -2,7 +2,6 @@ import { ApiProperty } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { Address, Hex } from 'viem';
 import { AddressSchema } from '@/validation/entities/schemas/address.schema';
-import { NumericStringSchema } from '@/validation/entities/schemas/numeric-string.schema';
 import {
   PASSKEY_VERIFIERS,
   RP_ID_MAX_LENGTH,
@@ -44,7 +43,6 @@ export const CreatePasskeySchema = z
     y: CoordinateSchema,
     verifiers: VerifiersSchema,
     signerAddress: AddressSchema,
-    chainId: NumericStringSchema,
   })
   .transform((value, ctx) => {
     if (!isOnP256Curve(BigInt(value.x), BigInt(value.y))) {
@@ -71,8 +69,16 @@ export const GetPasskeyParamsSchema = z.object({
   rawId: RawIdSchema,
 });
 
+export const GetRawIdsBySignerParamsSchema = z.object({
+  rpId: RpIdSchema,
+  signerAddress: AddressSchema,
+});
+
 export type CreatePasskeyDto = z.infer<typeof CreatePasskeySchema>;
 export type GetPasskeyParams = z.infer<typeof GetPasskeyParamsSchema>;
+export type GetRawIdsBySignerParams = z.infer<
+  typeof GetRawIdsBySignerParamsSchema
+>;
 
 export class CreatePasskeyBody {
   @ApiProperty({ type: String })
@@ -87,11 +93,14 @@ export class CreatePasskeyBody {
   public readonly verifiers!: string;
   @ApiProperty({ type: String })
   public readonly signerAddress!: Address;
-  @ApiProperty({ type: String })
-  public readonly chainId!: string;
 }
 
 export class PasskeyResponse extends CreatePasskeyBody {
   @ApiProperty({ type: Date })
   public readonly createdAt!: Date;
+}
+
+export class PasskeyRawIdsResponse {
+  @ApiProperty({ type: String, isArray: true })
+  public readonly rawIds!: Array<string>;
 }

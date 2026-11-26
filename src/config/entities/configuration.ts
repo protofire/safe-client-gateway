@@ -406,10 +406,6 @@ export default () => ({
       .split(',')
       .map((rpId) => rpId.trim().toLowerCase())
       .filter((rpId) => rpId.length > 0),
-    allowedChainIds: (process.env.PASSKEYS_ALLOWED_CHAIN_IDS ?? '84532')
-      .split(',')
-      .map((chainId) => chainId.trim())
-      .filter((chainId) => chainId.length > 0),
     rateLimit: {
       creation: {
         max: parseInt(process.env.PASSKEYS_RATE_LIMIT_CREATION_MAX ?? `${10}`),
