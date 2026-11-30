@@ -27,6 +27,7 @@ export class MultisigTransactionExecutionDetailsMapper {
     chainId: string,
     transaction: MultisigTransaction,
     safe: Safe,
+    options: { hidePending: boolean } = { hidePending: false },
   ): Promise<MultisigExecutionDetails> {
     const signers = safe.owners.map((owner) => new AddressInfo(owner));
     const gasToken = transaction.gasToken ?? NULL_ADDRESS;
@@ -62,7 +63,7 @@ export class MultisigTransactionExecutionDetailsMapper {
           transaction.refundReceiver ?? NULL_ADDRESS,
           ['CONTRACT'],
         ),
-        this._getRejectors(chainId, transaction),
+        this._getRejectors(chainId, transaction, options.hidePending),
       ]);
 
     return new MultisigExecutionDetails(
@@ -98,12 +99,14 @@ export class MultisigTransactionExecutionDetailsMapper {
    *
    * @param chainId - chain id to use
    * @param transaction - transaction to use
-   * @param safe - safe to use
+   * @param hidePending - only consider executed rejections (the pending
+   * transactions of the Safe are hidden from the caller)
    * @returns confirmations for the rejection transaction
    */
   private async _getRejectors(
     chainId: string,
     transaction: MultisigTransaction,
+    hidePending: boolean,
   ): Promise<Array<AddressInfo>> {
     const rejectionTxsPage = await this.safeRepository.getMultisigTransactions({
       chainId: chainId,
@@ -111,6 +114,7 @@ export class MultisigTransactionExecutionDetailsMapper {
       to: transaction.safe,
       value: '0',
       nonce: transaction.nonce.toString(),
+      ...(hidePending && { executed: true }),
     });
 
     // This only considers one page of nonce-sharing transactions, which

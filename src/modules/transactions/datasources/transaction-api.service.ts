@@ -29,6 +29,10 @@ import type { Token } from '@/modules/tokens/domain/entities/token.entity';
 import type { AddConfirmationDto } from '@/modules/transactions/domain/entities/add-confirmation.dto.entity';
 import type { ProposeTransactionDto } from '@/modules/transactions/domain/entities/propose-transaction.dto.entity';
 import type { ILoggingService } from '@/logging/logging.interface';
+import type {
+  PrivateQueueModeRecord,
+  PrivateQueueModeUpdate,
+} from '@/modules/private-queue/domain/entities/private-queue-mode.entity';
 import type { Raw } from '@/validation/entities/raw.entity';
 import get from 'lodash/get';
 import type { Address } from 'viem';
@@ -36,6 +40,7 @@ import type { Address } from 'viem';
 export class TransactionApi implements ITransactionApi {
   private static readonly ERROR_ARRAY_PATH = 'nonFieldErrors';
   private static readonly HOODI_CHAIN_ID = '560048';
+  private static readonly PRIVATE_QUEUE_MODE_EXPIRATION_TIME_SECONDS = 60;
 
   // TODO: Remove after Vault decoding has been released
   private static readonly BASE_CHAIN_ID = '8453';
@@ -1040,6 +1045,18 @@ export class TransactionApi implements ITransactionApi {
     }
   }
 
+  async getMessageByHashWithNoCache(
+    messageHash: string,
+  ): Promise<Raw<Message>> {
+    try {
+      const url = `${this.baseUrl}/api/v1/messages/${messageHash}`;
+      const { data } = await this.networkService.get<Raw<Message>>({ url });
+      return data;
+    } catch (error) {
+      throw this.httpErrorFactory.from(this.mapError(error));
+    }
+  }
+
   async getMessagesBySafe(args: {
     safeAddress: Address;
     limit?: number | undefined;
@@ -1152,6 +1169,54 @@ export class TransactionApi implements ITransactionApi {
     const key = CacheRouter.getMessageByHashCacheKey({
       chainId: this.chainId,
       messageHash: args.messageHash,
+    });
+    await this.cacheService.deleteByKey(key);
+  }
+
+  async getPrivateQueueMode(
+    safeAddress: Address,
+  ): Promise<Raw<PrivateQueueModeRecord>> {
+    try {
+      const cacheDir = CacheRouter.getPrivateQueueModeCacheDir({
+        chainId: this.chainId,
+        safeAddress,
+      });
+      const url = `${this.baseUrl}/api/v1/safes/${safeAddress}/private-queue/`;
+      return await this.dataSource.get<PrivateQueueModeRecord>({
+        cacheDir,
+        url,
+        notFoundExpireTimeSeconds:
+          TransactionApi.PRIVATE_QUEUE_MODE_EXPIRATION_TIME_SECONDS,
+        expireTimeSeconds:
+          TransactionApi.PRIVATE_QUEUE_MODE_EXPIRATION_TIME_SECONDS,
+      });
+    } catch (error) {
+      throw this.httpErrorFactory.from(this.mapError(error));
+    }
+  }
+
+  async putPrivateQueueMode(
+    safeAddress: Address,
+    body: PrivateQueueModeUpdate,
+  ): Promise<Raw<PrivateQueueModeRecord>> {
+    try {
+      const url = `${this.baseUrl}/api/v1/safes/${safeAddress}/private-queue/`;
+      const { data } = await this.networkService.put<
+        Raw<PrivateQueueModeRecord>
+      >({
+        url,
+        data: body,
+      });
+      return data;
+    } catch (error) {
+      throw this.httpErrorFactory.from(this.mapError(error));
+    }
+  }
+
+  async clearPrivateQueueMode(safeAddress: Address): Promise<void> {
+    const key = CacheRouter.getPrivateQueueModeCacheKey({
+      chainId: this.chainId,
+      safeAddress,
     });
     await this.cacheService.deleteByKey(key);
   }

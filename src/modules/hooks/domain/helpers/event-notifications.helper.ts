@@ -146,7 +146,9 @@ export class EventNotificationsHelper {
       // We don't notify about delegate events
       event.type !== TransactionEventType.NEW_DELEGATE &&
       event.type !== TransactionEventType.UPDATED_DELEGATE &&
-      event.type !== TransactionEventType.DELETED_DELEGATE
+      event.type !== TransactionEventType.DELETED_DELEGATE &&
+      // Private queue events carry no transaction to notify about
+      event.type !== TransactionEventType.PRIVATE_QUEUE_UPDATED
     );
   }
 

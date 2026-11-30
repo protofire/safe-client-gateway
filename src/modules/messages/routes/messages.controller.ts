@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiOkResponse,
   ApiQuery,
@@ -25,6 +35,10 @@ import { UpdateMessageSignatureDtoSchema } from '@/modules/messages/routes/entit
 import { CreateMessageDtoSchema } from '@/modules/messages/routes/entities/schemas/create-message.dto.schema';
 import { AddressSchema } from '@/validation/entities/schemas/address.schema';
 import type { Address, Hash } from 'viem';
+import { AuthPayload } from '@/modules/auth/domain/entities/auth-payload.entity';
+import { Auth } from '@/modules/auth/routes/decorators/auth.decorator';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { toPrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
 
 @ApiTags('messages')
 @Controller({
@@ -57,12 +71,19 @@ export class MessagesController {
   @ApiNotFoundResponse({
     description: 'Message not found',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/messages/:messageHash')
   async getMessageByHash(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('messageHash') messageHash: Hash,
   ): Promise<Message> {
-    return this.messagesService.getMessageByHash({ chainId, messageHash });
+    return this.messagesService.getMessageByHash({
+      chainId,
+      messageHash,
+      caller: toPrivateQueueCaller(authPayload, response),
+    });
   }
 
   @ApiOperation({
@@ -94,9 +115,12 @@ export class MessagesController {
   @ApiNotFoundResponse({
     description: 'Safe not found on the specified chain',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/safes/:safeAddress/messages')
   async getMessagesBySafe(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
     @RouteUrlDecorator() routeUrl: URL,
@@ -107,6 +131,7 @@ export class MessagesController {
       safeAddress,
       paginationData,
       routeUrl,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -137,9 +162,12 @@ export class MessagesController {
     description: 'Invalid message format or signature',
   })
   @HttpCode(200)
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Post('chains/:chainId/safes/:safeAddress/messages')
   async createMessage(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
     @Body(new ValidationPipe(CreateMessageDtoSchema))
@@ -149,6 +177,7 @@ export class MessagesController {
       chainId,
       safeAddress,
       createMessageDto,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -182,9 +211,12 @@ export class MessagesController {
     description: 'Invalid signature or signer not authorized',
   })
   @HttpCode(200)
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Post('chains/:chainId/messages/:messageHash/signatures')
   async updateMessageSignature(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('messageHash') messageHash: Hash,
     @Body(new ValidationPipe(UpdateMessageSignatureDtoSchema))
     updateMessageSignatureDto: UpdateMessageSignatureDto,
@@ -193,6 +225,7 @@ export class MessagesController {
       chainId,
       messageHash,
       updateMessageSignatureDto,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 }

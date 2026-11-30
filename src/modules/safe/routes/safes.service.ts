@@ -27,6 +27,20 @@ import { LoggingService, ILoggingService } from '@/logging/logging.interface';
 import { asError } from '@/logging/utils';
 import { Caip10Addresses } from '@/modules/safe/routes/entities/caip-10-addresses.entity';
 import type { Address } from 'viem';
+import type { PrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
+import {
+  type PendingAccess,
+  PrivateQueueAccessService,
+} from '@/modules/private-queue/routes/private-queue-access.service';
+
+/**
+ * Route names used in the private queue logs.
+ */
+const PrivateQueueRoute = {
+  Safe: 'safes/:safeAddress',
+  Nonces: 'safes/:safeAddress/nonces',
+  Overview: 'safes',
+} as const;
 
 @Injectable()
 export class SafesService {
@@ -44,6 +58,7 @@ export class SafesService {
     private readonly balancesRepository: IBalancesRepository,
     @Inject(IConfigurationService) configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
+    private readonly privateQueueAccessService: PrivateQueueAccessService,
   ) {
     this.maxOverviews = configurationService.getOrThrow(
       'mappings.safe.maxOverviews',
@@ -53,6 +68,7 @@ export class SafesService {
   async getSafeInfo(args: {
     chainId: string;
     safeAddress: Address;
+    caller: PrivateQueueCaller;
   }): Promise<SafeState> {
     const [safe, { recommendedMasterCopyVersion }, supportedSingletons] =
       await Promise.all([
@@ -63,6 +79,12 @@ export class SafesService {
         this.chainsRepository.getChain(args.chainId),
         this.chainsRepository.getSingletons(args.chainId),
       ]);
+    const access = await this.privateQueueAccessService.getCallerAccess({
+      caller: args.caller,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+    });
+    const isQueueHidden = access === 'hidden';
 
     const versionState = this.computeVersionState(
       safe,
@@ -95,9 +117,14 @@ export class SafesService {
             'CONTRACT',
           ]),
       this.getCollectiblesTag(args.chainId, args.safeAddress),
-      this.getQueuedTransactionTag(args.chainId, safe),
+      isQueueHidden
+        ? Promise.resolve(null)
+        : this.getQueuedTransactionTag({ chainId: args.chainId, safe, access }),
       this.getTxHistoryTagDate(args.chainId, args.safeAddress),
-      this.modifiedMessageTag(args.chainId, args.safeAddress),
+      // Messages of a private Safe are hidden like its queue
+      isQueueHidden
+        ? Promise.resolve(null)
+        : this.modifiedMessageTag(args.chainId, args.safeAddress),
     ]);
 
     let moduleAddressesInfo: Array<AddressInfo> | null = null;
@@ -119,7 +146,10 @@ export class SafesService {
       masterCopyInfo,
       versionState,
       this.toUnixTimestampInSecondsOrNull(collectiblesTag),
-      this.toUnixTimestampInSecondsOrNull(queuedTransactionTag),
+      this.toUnixTimestampInSecondsOrNull(
+        // The queue looks empty: its tag is the one of the history
+        isQueueHidden ? transactionHistoryTag : queuedTransactionTag,
+      ),
       this.toUnixTimestampInSecondsOrNull(transactionHistoryTag),
       this.toUnixTimestampInSecondsOrNull(messagesTag),
       moduleAddressesInfo,
@@ -135,12 +165,18 @@ export class SafesService {
     trusted: boolean;
     excludeSpam: boolean;
     walletAddress?: Address;
+    caller: PrivateQueueCaller;
   }): Promise<Array<SafeOverview>> {
     const limitedSafes = args.addresses.slice(0, this.maxOverviews);
 
     const settledOverviews = await Promise.allSettled(
       limitedSafes.map(async ({ chainId, address }) => {
         const chain = await this.chainsRepository.getChain(chainId);
+        const access = await this.privateQueueAccessService.getCallerAccess({
+          caller: args.caller,
+          chainId,
+          safeAddress: address,
+        });
         const [safe, balances] = await Promise.all([
           this.safeRepository.getSafe({
             chainId,
@@ -154,21 +190,24 @@ export class SafesService {
             excludeSpam: args.excludeSpam,
           }),
         ]);
-        const queue = await this.safeRepository.getTransactionQueue({
+        const queue = await this.privateQueueAccessService.getQueueSummary({
           chainId,
           safe,
+          access,
+          route: PrivateQueueRoute.Overview,
         });
 
         const fiatBalance = balances
           .filter((b) => b.fiatBalance !== null)
           .reduce((acc, b) => acc + Number(b.fiatBalance), 0);
 
-        const awaitingConfirmation = args.walletAddress
-          ? this.computeAwaitingConfirmation({
-              transactions: queue.results,
-              walletAddress: args.walletAddress,
-            })
-          : null;
+        const awaitingConfirmation =
+          args.walletAddress && queue.results
+            ? this.computeAwaitingConfirmation({
+                transactions: queue.results,
+                walletAddress: args.walletAddress,
+              })
+            : null;
 
         return new SafeOverview(
           new AddressInfo(safe.address),
@@ -176,7 +215,7 @@ export class SafesService {
           safe.threshold,
           safe.owners.map((ownerAddress) => new AddressInfo(ownerAddress)),
           getNumberString(fiatBalance),
-          queue.count ?? 0,
+          queue.count,
           awaitingConfirmation,
         );
       }),
@@ -200,8 +239,12 @@ export class SafesService {
   public async getNonces(args: {
     chainId: string;
     safeAddress: Address;
+    caller: PrivateQueueCaller;
   }): Promise<SafeNonces> {
-    const nonce = await this.safeRepository.getNonces(args);
+    const nonce = await this.privateQueueAccessService.getNonces({
+      ...args,
+      route: PrivateQueueRoute.Nonces,
+    });
     return new SafeNonces(nonce);
   }
 
@@ -247,17 +290,27 @@ export class SafesService {
     return lastCollectibleTransfer?.results[0]?.executionDate ?? null;
   }
 
-  private async getQueuedTransactionTag(
-    chainId: string,
-    safe: Safe,
-  ): Promise<Date | null> {
+  private async getQueuedTransactionTag(args: {
+    chainId: string;
+    safe: Safe;
+    access: PendingAccess;
+  }): Promise<Date | null> {
     const lastQueuedTransaction = await this.safeRepository
       .getTransactionQueueByModified({
-        chainId,
-        safe,
+        chainId: args.chainId,
+        safe: args.safe,
         limit: 1,
       })
       .catch(() => null);
+
+    if (args.access === 'would_hide' && lastQueuedTransaction?.count) {
+      this.privateQueueAccessService.logWouldHide({
+        chainId: args.chainId,
+        safeAddress: args.safe.address,
+        route: PrivateQueueRoute.Safe,
+        count: lastQueuedTransaction.count,
+      });
+    }
 
     return lastQueuedTransaction?.results[0]?.modified ?? null;
   }

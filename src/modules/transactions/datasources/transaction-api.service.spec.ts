@@ -22,11 +22,12 @@ import { tokenBuilder } from '@/modules/tokens/domain/__tests__/token.builder';
 import { messageBuilder } from '@/modules/messages/domain/entities/__tests__/message.builder';
 import { proposeTransactionDtoBuilder } from '@/modules/transactions/routes/entities/__tests__/propose-transaction.dto.builder';
 import { erc20TransferBuilder } from '@/modules/safe/domain/entities/__tests__/erc20-transfer.builder';
-import { type Address, getAddress } from 'viem';
+import { type Address, getAddress, type Hex } from 'viem';
 import type { ILoggingService } from '@/logging/logging.interface';
 import { indexingStatusBuilder } from '@/modules/chains/domain/entities/__tests__/indexing-status.builder';
 import { fakeJson } from '@/__tests__/faker';
 import { rawify } from '@/validation/entities/raw.entity';
+import { privateQueueModeRecordBuilder } from '@/modules/private-queue/domain/entities/__tests__/private-queue-mode.builder';
 
 const dataSource = {
   get: jest.fn(),
@@ -48,6 +49,7 @@ const mockConfigurationService = jest.mocked(configurationService);
 const networkService = jest.mocked({
   get: jest.fn(),
   post: jest.fn(),
+  put: jest.fn(),
   delete: jest.fn(),
 } as jest.MockedObjectDeep<INetworkService>);
 const mockNetworkService = jest.mocked(networkService);
@@ -392,6 +394,91 @@ describe('TransactionApi', () => {
       expect(mockCacheService.deleteByKey).toHaveBeenCalledTimes(1);
       expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
         `${chainId}_safe_${safeAddress}`,
+      );
+    });
+  });
+
+  describe('getPrivateQueueMode', () => {
+    it('should return the mode cached for 60 seconds', async () => {
+      const record = privateQueueModeRecordBuilder().build();
+      const url = `${baseUrl}/api/v1/safes/${record.address}/private-queue/`;
+      const cacheDir = new CacheDir(
+        `${chainId}_private_queue_${record.address}`,
+        '',
+      );
+      mockDataSource.get.mockResolvedValueOnce(rawify(record));
+
+      const actual = await service.getPrivateQueueMode(record.address);
+
+      expect(actual).toBe(record);
+      expect(mockDataSource.get).toHaveBeenCalledWith({
+        cacheDir,
+        url,
+        notFoundExpireTimeSeconds: 60,
+        expireTimeSeconds: 60,
+      });
+    });
+
+    it('should forward an error', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const url = `${baseUrl}/api/v1/safes/${safeAddress}/private-queue/`;
+      mockDataSource.get.mockRejectedValueOnce(
+        new NetworkResponseError(new URL(url), { status: 404 } as Response),
+      );
+
+      await expect(service.getPrivateQueueMode(safeAddress)).rejects.toThrow(
+        new DataSourceError('An error occurred', 404),
+      );
+    });
+  });
+
+  describe('putPrivateQueueMode', () => {
+    it('should put the mode', async () => {
+      const record = privateQueueModeRecordBuilder().build();
+      const url = `${baseUrl}/api/v1/safes/${record.address}/private-queue/`;
+      const body = {
+        mode: record.mode,
+        updatedBy: getAddress(faker.finance.ethereumAddress()),
+        timestamp: record.timestamp,
+        signature: faker.string.hexadecimal({ length: 130 }) as Hex,
+      };
+      networkService.put.mockResolvedValueOnce({
+        status: 200,
+        data: rawify(record),
+      });
+
+      const actual = await service.putPrivateQueueMode(record.address, body);
+
+      expect(actual).toBe(record);
+      expect(networkService.put).toHaveBeenCalledWith({ url, data: body });
+    });
+
+    it('should forward a conflict', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+      const url = `${baseUrl}/api/v1/safes/${safeAddress}/private-queue/`;
+      networkService.put.mockRejectedValueOnce(
+        new NetworkResponseError(new URL(url), { status: 409 } as Response),
+      );
+
+      await expect(
+        service.putPrivateQueueMode(safeAddress, {
+          mode: 'shared',
+          updatedBy: getAddress(faker.finance.ethereumAddress()),
+          timestamp: faker.number.int(),
+          signature: faker.string.hexadecimal({ length: 130 }) as Hex,
+        }),
+      ).rejects.toThrow(new DataSourceError('An error occurred', 409));
+    });
+  });
+
+  describe('clearPrivateQueueMode', () => {
+    it('should clear the private queue mode cache', async () => {
+      const safeAddress = getAddress(faker.finance.ethereumAddress());
+
+      await service.clearPrivateQueueMode(safeAddress);
+
+      expect(mockCacheService.deleteByKey).toHaveBeenCalledWith(
+        `${chainId}_private_queue_${safeAddress}`,
       );
     });
   });
@@ -2485,6 +2572,47 @@ describe('TransactionApi', () => {
         notFoundExpireTimeSeconds: notFoundExpireTimeSeconds,
         url: getMessageByHashUrl,
       });
+    });
+  });
+
+  describe('getMessageByHashWithNoCache', () => {
+    it('should return the message received, without the cache', async () => {
+      const messageHash = faker.string.hexadecimal();
+      const getMessageByHashUrl = `${baseUrl}/api/v1/messages/${messageHash}`;
+      const message = messageBuilder().build();
+      mockNetworkService.get.mockResolvedValueOnce({
+        data: rawify(message),
+        status: 200,
+      });
+
+      const actual = await service.getMessageByHashWithNoCache(messageHash);
+
+      expect(actual).toBe(message);
+      expect(mockDataSource.get).not.toHaveBeenCalled();
+      expect(mockNetworkService.get).toHaveBeenCalledTimes(1);
+      expect(mockNetworkService.get).toHaveBeenCalledWith({
+        url: getMessageByHashUrl,
+      });
+    });
+
+    it('should forward an error', async () => {
+      const messageHash = faker.string.hexadecimal();
+      const getMessageByHashUrl = `${baseUrl}/api/v1/messages/${messageHash}`;
+      const errorMessage = faker.word.words();
+      const statusCode = faker.internet.httpStatusCode({
+        types: ['clientError', 'serverError'],
+      });
+      mockNetworkService.get.mockRejectedValueOnce(
+        new NetworkResponseError(
+          new URL(getMessageByHashUrl),
+          { status: statusCode } as Response,
+          { nonFieldErrors: [errorMessage] },
+        ),
+      );
+
+      await expect(
+        service.getMessageByHashWithNoCache(messageHash),
+      ).rejects.toThrow(new DataSourceError(errorMessage, statusCode));
     });
   });
 
