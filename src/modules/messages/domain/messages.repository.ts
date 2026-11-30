@@ -33,6 +33,19 @@ export class MessagesRepository implements IMessagesRepository {
     return MessageSchema.parse(message);
   }
 
+  async getMessageByHashWithNoCache(args: {
+    chainId: string;
+    messageHash: Hash;
+  }): Promise<Message> {
+    const transactionService = await this.transactionApiManager.getApi(
+      args.chainId,
+    );
+    const message = await transactionService.getMessageByHashWithNoCache(
+      args.messageHash,
+    );
+    return MessageSchema.parse(message);
+  }
+
   async getMessagesBySafe(args: {
     chainId: string;
     safeAddress: Address;

@@ -13,7 +13,10 @@ import {
   Param,
   ParseBoolPipe,
   Query,
+  Res,
+  UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { SafeState } from '@/modules/safe/routes/entities/safe-info.entity';
 import { SafesService } from '@/modules/safe/routes/safes.service';
 import { SafeNonces } from '@/modules/safe/routes/entities/nonces.entity';
@@ -25,6 +28,10 @@ import {
 import { ValidationPipe } from '@/validation/pipes/validation.pipe';
 import { AddressSchema } from '@/validation/entities/schemas/address.schema';
 import type { Address } from 'viem';
+import { AuthPayload } from '@/modules/auth/domain/entities/auth-payload.entity';
+import { Auth } from '@/modules/auth/routes/decorators/auth.decorator';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { toPrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
 
 @ApiTags('safes')
 @Controller({
@@ -56,13 +63,20 @@ export class SafesController {
   @ApiNotFoundResponse({
     description: 'Safe not found on the specified chain',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/safes/:safeAddress')
   async getSafe(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
   ): Promise<SafeState> {
-    return this.service.getSafeInfo({ chainId, safeAddress });
+    return this.service.getSafeInfo({
+      chainId,
+      safeAddress,
+      caller: toPrivateQueueCaller(authPayload, response),
+    });
   }
 
   @ApiOperation({
@@ -88,13 +102,20 @@ export class SafesController {
   @ApiNotFoundResponse({
     description: 'Safe not found on the specified chain',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/safes/:safeAddress/nonces')
   async getNonces(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
   ): Promise<SafeNonces> {
-    return this.service.getNonces({ chainId, safeAddress });
+    return this.service.getNonces({
+      chainId,
+      safeAddress,
+      caller: toPrivateQueueCaller(authPayload, response),
+    });
   }
 
   @ApiOperation({
@@ -145,8 +166,11 @@ export class SafesController {
     isArray: true,
     description: 'Array of Safe overviews with balances and metadata',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('safes')
   async getSafeOverview(
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Query('currency') currency: string,
     @Query('safes', new ValidationPipe(Caip10AddressesSchema))
     addresses: Caip10Addresses,
@@ -163,6 +187,7 @@ export class SafesController {
       trusted,
       excludeSpam,
       walletAddress,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 }

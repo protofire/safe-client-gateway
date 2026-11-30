@@ -13,6 +13,8 @@ import { getNumberString } from '@/domain/common/utils/utils';
 import { MultisigTransaction } from '@/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Address } from 'viem';
 import type { Chain } from '@/modules/chains/domain/entities/chain.entity';
+import type { PrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
+import { PrivateQueueAccessService } from '@/modules/private-queue/routes/private-queue-access.service';
 
 @Injectable()
 export class SafesV2Service {
@@ -30,6 +32,7 @@ export class SafesV2Service {
     private readonly zerionWalletPortfolioApi: IZerionWalletPortfolioApi,
     @Inject(IConfigurationService) configurationService: IConfigurationService,
     @Inject(LoggingService) private readonly loggingService: ILoggingService,
+    private readonly privateQueueAccessService: PrivateQueueAccessService,
   ) {
     this.maxOverviews = configurationService.getOrThrow(
       'mappings.safe.maxOverviews',
@@ -44,12 +47,18 @@ export class SafesV2Service {
     addresses: Caip10Addresses;
     trusted: boolean;
     walletAddress?: Address;
+    caller: PrivateQueueCaller;
   }): Promise<Array<SafeOverview>> {
     const limitedSafes = args.addresses.slice(0, this.maxOverviews);
 
     const settledOverviews = await Promise.allSettled(
       limitedSafes.map(async ({ chainId, address }) => {
         const chain = await this.chainsRepository.getChain(chainId);
+        const access = await this.privateQueueAccessService.getCallerAccess({
+          caller: args.caller,
+          chainId,
+          safeAddress: address,
+        });
 
         const safe = await this.safeRepository.getSafe({
           chainId,
@@ -63,18 +72,21 @@ export class SafesV2Service {
             currency: args.currency,
             trusted: args.trusted,
           }),
-          this.safeRepository.getTransactionQueue({
+          this.privateQueueAccessService.getQueueSummary({
             chainId,
             safe,
+            access,
+            route: 'v2/safes',
           }),
         ]);
 
-        const awaitingConfirmation = args.walletAddress
-          ? this.computeAwaitingConfirmation({
-              transactions: queue.results,
-              walletAddress: args.walletAddress,
-            })
-          : null;
+        const awaitingConfirmation =
+          args.walletAddress && queue.results
+            ? this.computeAwaitingConfirmation({
+                transactions: queue.results,
+                walletAddress: args.walletAddress,
+              })
+            : null;
 
         return new SafeOverview(
           new AddressInfo(safe.address),
@@ -82,7 +94,7 @@ export class SafesV2Service {
           safe.threshold,
           safe.owners.map((ownerAddress) => new AddressInfo(ownerAddress)),
           getNumberString(fiatBalance),
-          queue.count ?? 0,
+          queue.count,
           awaitingConfirmation,
         );
       }),

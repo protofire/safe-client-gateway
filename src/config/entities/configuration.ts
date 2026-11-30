@@ -1,5 +1,6 @@
 import type { RelayRules } from '@/modules/relay/domain/entities/relay.configuration';
 import { GasTokenConfigurationSchema } from '@/modules/relay/domain/entities/gas-token.configuration';
+import { PrivateQueueEnforcementSchema } from '@/modules/private-queue/domain/entities/private-queue-mode.entity';
 
 // Custom configuration for the application
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
@@ -368,6 +369,13 @@ export default () => ({
     safe: {
       maxOverviews: parseInt(process.env.MAX_SAFE_OVERVIEWS ?? `${10}`),
     },
+  },
+  privateQueue: {
+    // Rollout of hiding private queues: off (default), log (only logs what
+    // would be hidden or refused) or enforce
+    enforcement: PrivateQueueEnforcementSchema.catch('off').parse(
+      process.env.PRIVATE_QUEUE_ENFORCEMENT,
+    ),
   },
   pushNotifications: {
     baseUri:
