@@ -60,11 +60,16 @@ import { BridgeTransactionMapper } from '@/modules/transactions/routes/mappers/c
 import { LiFiDecoderModule } from '@/modules/bridge/domain/contracts/decoders/lifi-decoder.helper';
 import { LiFiHelperModule } from '@/modules/transactions/routes/helpers/lifi-helper';
 import { BridgeModule } from '@/modules/bridge/bridge.module';
+import { AuthModule } from '@/modules/auth/auth.module';
+import { AuthGuard } from '@/modules/auth/routes/guards/auth.guard';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { PrivateQueueModule } from '@/modules/private-queue/private-queue.module';
 
 @Module({
   controllers: [TransactionsController],
   imports: [
     AddressInfoModule,
+    AuthModule,
     BridgeModule,
     ChainsModule,
     ContractsModule,
@@ -77,6 +82,7 @@ import { BridgeModule } from '@/modules/bridge/bridge.module';
     KilnVaultHelperModule,
     LiFiHelperModule,
     LiFiDecoderModule,
+    PrivateQueueModule,
     SafeAppsModule,
     SafeRepositoryModule,
     StakingModule,
@@ -90,6 +96,8 @@ import { BridgeModule } from '@/modules/bridge/bridge.module';
     TwapOrderMapperModule,
   ],
   providers: [
+    AnonymousFallbackAuthGuard,
+    AuthGuard,
     BridgeTransactionMapper,
     CreationTransactionMapper,
     CustomTransactionMapper,

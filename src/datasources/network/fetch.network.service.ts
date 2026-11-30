@@ -74,6 +74,33 @@ export class FetchNetworkService implements INetworkService {
     }
   }
 
+  async put<T>(args: {
+    url: string;
+    data?: object;
+    networkRequest?: NetworkRequest;
+  }): Promise<NetworkResponse<T>> {
+    const url = this.buildUrl(args.url, args.networkRequest?.params);
+    this.logRequest(url, 'PUT');
+    const startTimeMs = performance.now();
+    try {
+      return await this.client<T>(
+        url,
+        {
+          method: 'PUT',
+          body: JSON.stringify(args.data),
+          headers: this.mergeHeaders(args.networkRequest?.headers, {
+            'Content-Type': 'application/json',
+          }),
+        },
+        args.networkRequest?.timeout,
+        args.networkRequest?.circuitBreaker,
+      );
+    } catch (error) {
+      this.logErrorResponse(error, performance.now() - startTimeMs);
+      throw error;
+    }
+  }
+
   async delete<T>(args: {
     url: string;
     data?: object;

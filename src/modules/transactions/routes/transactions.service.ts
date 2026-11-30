@@ -1,4 +1,9 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpStatus,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
 import { MultisigTransaction as DomainMultisigTransaction } from '@/modules/safe/domain/entities/multisig-transaction.entity';
 import { SafeRepository } from '@/modules/safe/domain/safe.repository';
 import { ISafeRepository } from '@/modules/safe/domain/safe.repository.interface';
@@ -53,6 +58,27 @@ import { ITokenRepository } from '@/modules/tokens/domain/token.repository.inter
 import { IConfigurationService } from '@/config/configuration.service.interface';
 import { IDataDecoderRepository } from '@/modules/data-decoder/domain/v2/data-decoder.repository.interface';
 import type { Address } from 'viem';
+import { DataSourceError } from '@/domain/errors/data-source.error';
+import type { PrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
+import {
+  hiddenNotFoundError,
+  type PendingAccess,
+  PrivateQueueAccessService,
+} from '@/modules/private-queue/routes/private-queue-access.service';
+
+/**
+ * Route names used in the private queue logs.
+ */
+const PrivateQueueRoute = {
+  Details: 'transactions/:id',
+  RawDetails: 'multisig-transactions/:safeTxHash/raw',
+  MultisigTransactions: 'multisig-transactions',
+  RawMultisigTransactions: 'multisig-transactions/raw',
+  Delete: 'transactions/:safeTxHash',
+  Confirmations: 'transactions/:safeTxHash/confirmations',
+  Queued: 'transactions/queued',
+  Propose: 'transactions/propose',
+} as const;
 
 @Injectable()
 export class TransactionsService {
@@ -77,6 +103,7 @@ export class TransactionsService {
     private readonly tokenRepository: ITokenRepository,
     @Inject(IConfigurationService)
     private readonly configurationService: IConfigurationService,
+    private readonly privateQueueAccessService: PrivateQueueAccessService,
   ) {
     this.isFilterValueParsingEnabled = this.configurationService.getOrThrow(
       'features.filterValueParsing',
@@ -86,6 +113,7 @@ export class TransactionsService {
   async getById(args: {
     chainId: string;
     txId: string;
+    caller: PrivateQueueCaller;
   }): Promise<TransactionDetails> {
     const [txType, safeAddress, id] = args.txId.split(TRANSACTION_ID_SEPARATOR);
 
@@ -135,17 +163,19 @@ export class TransactionsService {
           throw new BadRequestException('Invalid transaction ID');
         }
 
-        const [tx, safe] = await Promise.all([
-          this.safeRepository.getMultiSigTransaction({
+        // The Safe of the transaction decides its visibility, not the ID
+        const { transaction: tx, access } =
+          await this.getMultisigTransactionForCaller({
             chainId: args.chainId,
-            safeTransactionHash: id,
-          }),
-          this.safeRepository.getSafe({
-            chainId: args.chainId,
-            // We can't checksum outside of case as some IDs don't contain addresses
-            address: getAddress(safeAddress),
-          }),
-        ]);
+            safeTxHash: id,
+            caller: args.caller,
+            route: PrivateQueueRoute.Details,
+          });
+        const safe = await this.safeRepository.getSafe({
+          chainId: args.chainId,
+          // We can't checksum outside of case as some IDs don't contain addresses
+          address: getAddress(safeAddress),
+        });
 
         if (!isAddressEqual(tx.safe, safe.address)) {
           throw new BadRequestException('Invalid transaction ID');
@@ -162,15 +192,19 @@ export class TransactionsService {
           tx,
           safe,
           dataDecoded,
+          { hidePending: access === 'hidden' },
         );
       }
 
       // txId is safeTxHash
       default: {
-        const tx = await this.safeRepository.getMultiSigTransaction({
-          chainId: args.chainId,
-          safeTransactionHash: args.txId,
-        });
+        const { transaction: tx, access } =
+          await this.getMultisigTransactionForCaller({
+            chainId: args.chainId,
+            safeTxHash: args.txId,
+            caller: args.caller,
+            route: PrivateQueueRoute.Details,
+          });
         const [safe, dataDecoded] = await Promise.all([
           this.safeRepository.getSafe({
             chainId: args.chainId,
@@ -186,6 +220,7 @@ export class TransactionsService {
           tx,
           safe,
           dataDecoded,
+          { hidePending: access === 'hidden' },
         );
       }
     }
@@ -194,11 +229,22 @@ export class TransactionsService {
   async getDomainMultisigTransactionBySafeTxHash(args: {
     chainId: string;
     safeTxHash: string;
+    caller: PrivateQueueCaller;
   }): Promise<TXSMultisigTransaction> {
-    const tx = await this.safeRepository.getMultiSigTransactionWithNoCache({
-      chainId: args.chainId,
-      safeTransactionHash: args.safeTxHash,
-    });
+    const route = PrivateQueueRoute.RawDetails;
+    const tx = await this.safeRepository
+      .getMultiSigTransactionWithNoCache({
+        chainId: args.chainId,
+        safeTransactionHash: args.safeTxHash,
+      })
+      .catch(async (error: unknown) => {
+        // A transaction failing verification is still not found when hidden
+        if (!this.isNotFound(error)) {
+          await this.getMultisigTransactionAccess({ ...args, route });
+        }
+        throw this.withHiddenNotFoundHeaders(error, args.caller);
+      });
+    await this.getTransactionAccess({ ...args, transaction: tx, route });
     const dataDecoded =
       await this.dataDecoderRepository.getTransactionDataDecoded({
         chainId: args.chainId,
@@ -218,10 +264,17 @@ export class TransactionsService {
     value?: string;
     nonce?: string;
     executed?: boolean;
+    caller: PrivateQueueCaller;
   }): Promise<Partial<Page<MultisigTransaction>>> {
+    const { caller, ...filters } = args;
+    const access = await this.getPendingAccess({
+      caller,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+    });
     const domainTransactions =
       await this.safeRepository.getMultisigTransactions({
-        ...args,
+        ...filters,
         ...(this.isFilterValueParsingEnabled &&
           args.value && {
             value: await this.parseTokenValue({
@@ -229,9 +282,17 @@ export class TransactionsService {
               value: args.value,
             }),
           }),
+        executed: access === 'hidden' ? true : args.executed,
         limit: args.paginationData.limit,
         offset: args.paginationData.offset,
       });
+    this.logWouldHide({
+      access,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+      route: PrivateQueueRoute.MultisigTransactions,
+      transactions: domainTransactions.results,
+    });
 
     const safeInfo = await this.safeRepository.getSafe({
       chainId: args.chainId,
@@ -310,27 +371,67 @@ export class TransactionsService {
     ordering?: string;
     limit?: number;
     offset?: number;
+    caller: PrivateQueueCaller;
   }): Promise<TXSMultisigTransactionPage> {
-    return await this.safeRepository.getMultisigTransactionsWithNoCache(args);
+    const { caller, ...filters } = args;
+    const access = await this.getPendingAccess({
+      caller,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+    });
+    const page = await this.safeRepository.getMultisigTransactionsWithNoCache({
+      ...filters,
+      executed: access === 'hidden' ? true : args.executed,
+    });
+    this.logWouldHide({
+      access,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+      route: PrivateQueueRoute.RawMultisigTransactions,
+      transactions: page.results,
+    });
+    return page;
   }
 
   async deleteTransaction(args: {
     chainId: string;
     safeTxHash: string;
     signature: string;
+    caller: PrivateQueueCaller;
   }): Promise<void> {
-    return await this.safeRepository.deleteTransaction(args);
+    const { caller, ...deletion } = args;
+    await this.getMultisigTransactionAccess({
+      chainId: args.chainId,
+      safeTxHash: args.safeTxHash,
+      caller,
+      route: PrivateQueueRoute.Delete,
+    });
+    return await this.safeRepository.deleteTransaction(deletion);
   }
 
   async addConfirmation(args: {
     chainId: string;
     safeTxHash: string;
     addConfirmationDto: AddConfirmationDto;
+    caller: PrivateQueueCaller;
   }): Promise<TransactionDetails> {
-    await this.safeRepository.addConfirmation(args);
-    const transaction = await this.safeRepository.getMultiSigTransaction({
+    const { caller, ...confirmation } = args;
+    const { safe: safeAddress } =
+      await this.safeRepository.getMultiSigTransaction({
+        chainId: args.chainId,
+        safeTransactionHash: args.safeTxHash,
+      });
+    const access = await this.privateQueueAccessService.assertCallerCanWrite({
+      caller,
       chainId: args.chainId,
-      safeTransactionHash: args.safeTxHash,
+      safeAddress,
+      route: PrivateQueueRoute.Confirmations,
+    });
+    await this.safeRepository.addConfirmation(confirmation);
+    const transaction = await this.readMultisigTransaction({
+      chainId: args.chainId,
+      safeTxHash: args.safeTxHash,
+      access,
     });
     const [safe, dataDecoded] = await Promise.all([
       this.safeRepository.getSafe({
@@ -348,6 +449,7 @@ export class TransactionsService {
       transaction,
       safe,
       dataDecoded,
+      { hidePending: access === 'hidden' },
     );
   }
 
@@ -472,7 +574,16 @@ export class TransactionsService {
     safeAddress: Address;
     paginationData: PaginationData;
     trusted?: boolean;
+    caller: PrivateQueueCaller;
   }): Promise<Page<QueuedItem>> {
+    const access = await this.getPendingAccess({
+      caller: args.caller,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+    });
+    if (access === 'hidden') {
+      return { count: 0, next: null, previous: null, results: [] };
+    }
     const pagination = this.getAdjustedPaginationForQueue(args.paginationData);
     const safeInfo = await this.safeRepository.getSafe({
       chainId: args.chainId,
@@ -484,6 +595,13 @@ export class TransactionsService {
       limit: pagination.limit,
       offset: pagination.offset,
       trusted: args.trusted,
+    });
+    this.logWouldHide({
+      access,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+      route: PrivateQueueRoute.Queued,
+      transactions: transactions.results,
     });
 
     const nextURL = buildNextPageURL(args.routeUrl, transactions.count);
@@ -525,7 +643,14 @@ export class TransactionsService {
     onlyTrusted: boolean;
     showImitations: boolean;
     timezone?: string;
+    caller: PrivateQueueCaller;
   }): Promise<TransactionItemPage> {
+    // The history has no pending transactions, only the headers depend on the queue
+    await this.getPendingAccess({
+      caller: args.caller,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+    });
     const paginationDataAdjusted = this.getAdjustedPaginationForHistory(
       args.paginationData,
     );
@@ -577,16 +702,25 @@ export class TransactionsService {
     chainId: string;
     safeAddress: Address;
     proposeTransactionDto: ProposeTransactionDto;
+    caller: PrivateQueueCaller;
   }): Promise<TransactionDetails> {
-    this.logProposeTx(args);
+    const { caller, ...proposal } = args;
+    const access = await this.privateQueueAccessService.assertCallerCanWrite({
+      caller,
+      chainId: args.chainId,
+      safeAddress: args.safeAddress,
+      route: PrivateQueueRoute.Propose,
+    });
+    this.logProposeTx({ ...proposal, access });
     args.proposeTransactionDto.origin = this.verifyOrigin(
       args.proposeTransactionDto,
     );
-    await this.safeRepository.proposeTransaction(args);
+    await this.safeRepository.proposeTransaction(proposal);
 
-    const domainTransaction = await this.safeRepository.getMultiSigTransaction({
+    const domainTransaction = await this.readMultisigTransaction({
       chainId: args.chainId,
-      safeTransactionHash: args.proposeTransactionDto.safeTxHash,
+      safeTxHash: args.proposeTransactionDto.safeTxHash,
+      access,
     });
     const [safe, dataDecoded] = await Promise.all([
       this.safeRepository.getSafe({
@@ -604,6 +738,7 @@ export class TransactionsService {
       domainTransaction,
       safe,
       dataDecoded,
+      { hidePending: access === 'hidden' },
     );
   }
 
@@ -735,14 +870,161 @@ export class TransactionsService {
     return null;
   }
 
-  private logProposeTx(
-    args: Parameters<TransactionsService['proposeTransaction']>[0],
-  ): void {
+  private logProposeTx(args: {
+    chainId: string;
+    safeAddress: Address;
+    proposeTransactionDto: ProposeTransactionDto;
+    access: PendingAccess;
+  }): void {
     this.loggingService.info({
-      transaction: args.proposeTransactionDto,
+      // Logs about a private Safe do not identify its transactions
+      ...(args.access === 'public' && {
+        safeTxHash: args.proposeTransactionDto.safeTxHash,
+      }),
       safeAddress: args.safeAddress,
       chainId: args.chainId,
       type: LogType.TransactionPropose,
     });
+  }
+
+  private async getPendingAccess(args: {
+    caller: PrivateQueueCaller;
+    chainId: string;
+    safeAddress: Address;
+  }): Promise<PendingAccess> {
+    return this.privateQueueAccessService.getCallerAccess(args);
+  }
+
+  /**
+   * Gets the (cached) transaction and the caller's access to the queue of its
+   * Safe. A pending transaction hidden from the caller is not found.
+   */
+  private async getMultisigTransactionAccess(args: {
+    chainId: string;
+    safeTxHash: string;
+    caller: PrivateQueueCaller;
+    route: string;
+  }): Promise<{
+    transaction: DomainMultisigTransaction;
+    access: PendingAccess;
+  }> {
+    const transaction = await this.safeRepository
+      .getMultiSigTransaction({
+        chainId: args.chainId,
+        safeTransactionHash: args.safeTxHash,
+      })
+      .catch((error: unknown) => {
+        throw this.withHiddenNotFoundHeaders(error, args.caller);
+      });
+    const access = await this.getTransactionAccess({ ...args, transaction });
+    return { transaction, access };
+  }
+
+  /**
+   * The caller's access to the queue of the Safe of the transaction. A
+   * pending transaction hidden from the caller is not found.
+   */
+  private async getTransactionAccess(args: {
+    chainId: string;
+    transaction: DomainMultisigTransaction;
+    caller: PrivateQueueCaller;
+    route: string;
+  }): Promise<PendingAccess> {
+    const { transaction } = args;
+    const access = await this.getPendingAccess({
+      caller: args.caller,
+      chainId: args.chainId,
+      safeAddress: transaction.safe,
+    });
+    if (access === 'hidden' && !transaction.isExecuted) {
+      throw hiddenNotFoundError();
+    }
+    this.logWouldHide({
+      access,
+      chainId: args.chainId,
+      safeAddress: transaction.safe,
+      route: args.route,
+      transactions: [transaction],
+    });
+    return access;
+  }
+
+  /**
+   * An unknown transaction carries the headers of a hidden one, so that the
+   * two 404 responses are indistinguishable.
+   */
+  private withHiddenNotFoundHeaders(
+    error: unknown,
+    caller: PrivateQueueCaller,
+  ): unknown {
+    if (this.isNotFound(error)) {
+      caller.setPrivateCacheHeaders();
+    }
+    return error;
+  }
+
+  private isNotFound(error: unknown): boolean {
+    return (
+      error instanceof DataSourceError && error.code === HttpStatus.NOT_FOUND
+    );
+  }
+
+  private async getMultisigTransactionForCaller(args: {
+    chainId: string;
+    safeTxHash: string;
+    caller: PrivateQueueCaller;
+    route: string;
+  }): Promise<{
+    transaction: DomainMultisigTransaction;
+    access: PendingAccess;
+  }> {
+    const { transaction, access } =
+      await this.getMultisigTransactionAccess(args);
+    if (access === 'public') {
+      return { transaction, access };
+    }
+    return {
+      transaction: await this.readMultisigTransaction({ ...args, access }),
+      access,
+    };
+  }
+
+  /**
+   * Transactions of a private Safe are not read from the cache: the event
+   * that replaces the per-transaction events for it carries no safeTxHash.
+   */
+  private async readMultisigTransaction(args: {
+    chainId: string;
+    safeTxHash: string;
+    access: PendingAccess;
+  }): Promise<DomainMultisigTransaction> {
+    const read = {
+      chainId: args.chainId,
+      safeTransactionHash: args.safeTxHash,
+    };
+    return args.access === 'public'
+      ? this.safeRepository.getMultiSigTransaction(read)
+      : this.safeRepository.getMultiSigTransactionWithNoCache(read);
+  }
+
+  private logWouldHide(args: {
+    access: PendingAccess;
+    chainId: string;
+    safeAddress: Address;
+    route: string;
+    transactions: Array<DomainMultisigTransaction>;
+  }): void {
+    if (args.access !== 'would_hide') {
+      return;
+    }
+    const count = args.transactions.filter((tx) => !tx.isExecuted).length;
+    if (count > 0) {
+      this.privateQueueAccessService.logWouldHide({
+        chainId: args.chainId,
+        safeAddress: args.safeAddress,
+        route: args.route,
+        count,
+      });
+    }
   }
 }

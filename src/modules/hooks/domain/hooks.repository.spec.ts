@@ -18,6 +18,7 @@ import type { SafeRepository } from '@/modules/safe/domain/safe.repository';
 import type { StakingRepository } from '@/modules/staking/domain/staking.repository';
 import type { TransactionsRepository } from '@/modules/transactions/domain/transactions.repository';
 import type { ILoggingService } from '@/logging/logging.interface';
+import type { IPrivateQueueRepository } from '@/modules/private-queue/domain/private-queue.repository.interface';
 import { chainUpdateEventBuilder } from '@/modules/hooks/routes/entities/__tests__/chain-update.builder';
 import { incomingTokenEventBuilder } from '@/modules/hooks/routes/entities/__tests__/incoming-token.builder';
 
@@ -89,6 +90,10 @@ const mockConfigurationService = jest.mocked({
   getOrThrow: jest.fn(),
 } as jest.MockedObjectDeep<IConfigurationService>);
 
+const mockPrivateQueueRepository = jest.mocked({
+  clearMode: jest.fn(),
+} as jest.MockedObjectDeep<IPrivateQueueRepository>);
+
 const mockEventNotificationsHelper = jest.mocked({
   onEventEnqueueNotifications: jest.fn(),
 } as jest.MockedObjectDeep<EventNotificationsHelper>);
@@ -116,6 +121,7 @@ describe('HooksRepository (Unit)', () => {
       mockTransactionsRepository,
       mockLoggingService,
       fakeCacheService,
+      mockPrivateQueueRepository,
     );
     hooksRepository = new HooksRepository(
       mockLoggingService,

@@ -360,6 +360,81 @@ describe('FetchNetworkService', () => {
     });
   });
 
+  describe('PUT requests', () => {
+    it(`put uses PUT method`, async () => {
+      const url = faker.internet.url({ appendSlash: false });
+      const data = { [faker.word.sample()]: faker.string.alphanumeric() };
+
+      await target.put({ url, data });
+
+      const expectedUrl = `${url}/`;
+      expect(fetchClientMock).toHaveBeenCalledTimes(1);
+      expect(fetchClientMock).toHaveBeenCalledWith(
+        expectedUrl,
+        {
+          method: 'PUT',
+          body: JSON.stringify(data),
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        },
+        undefined,
+        undefined,
+      );
+      expect(loggingService.info).toHaveBeenCalledWith({
+        type: 'EXTERNAL_REQUEST',
+        method: 'PUT',
+        url: expectedUrl,
+      });
+    });
+
+    it(`put sends the default headers`, async () => {
+      target = new FetchNetworkService(fetchClientMock, loggingServiceMock, {
+        Authorization: 'Bearer key',
+      });
+      const url = faker.internet.url({ appendSlash: false });
+
+      await target.put({ url, data: {} });
+
+      expect(fetchClientMock).toHaveBeenCalledWith(
+        `${url}/`,
+        expect.objectContaining({
+          headers: {
+            Authorization: 'Bearer key',
+            'Content-Type': 'application/json',
+          },
+        }),
+        undefined,
+        undefined,
+      );
+    });
+
+    it(`put logs response error`, async () => {
+      const url = faker.internet.url({ appendSlash: false });
+      const error = new NetworkResponseError(
+        new URL(faker.internet.url()),
+        {
+          status: 409,
+          statusText: 'Conflict',
+        } as Response,
+        'data',
+      );
+      fetchClientMock.mockRejectedValueOnce(error);
+
+      await expect(target.put({ url, data: {} })).rejects.toThrow(error);
+
+      expect(loggingService.debug).toHaveBeenCalledWith({
+        type: 'EXTERNAL_REQUEST',
+        protocol: error.url.protocol,
+        target_host: error.url.host,
+        path: error.url.pathname,
+        request_status: error.response.status,
+        detail: error.response.statusText,
+        response_time_ms: expect.any(Number),
+      });
+    });
+  });
+
   describe('DELETE requests', () => {
     it(`delete uses DELETE method`, async () => {
       const url = faker.internet.url({ appendSlash: false });

@@ -17,6 +17,10 @@ import type { Transfer } from '@/modules/safe/domain/entities/transfer.entity';
 import type { Token } from '@/modules/tokens/domain/entities/token.entity';
 import type { AddConfirmationDto } from '@/modules/transactions/domain/entities/add-confirmation.dto.entity';
 import type { ProposeTransactionDto } from '@/modules/transactions/domain/entities/propose-transaction.dto.entity';
+import type {
+  PrivateQueueModeRecord,
+  PrivateQueueModeUpdate,
+} from '@/modules/private-queue/domain/entities/private-queue-mode.entity';
 import type { Raw } from '@/validation/entities/raw.entity';
 import type { Address, Hex } from 'viem';
 
@@ -248,6 +252,8 @@ export interface ITransactionApi {
 
   getMessageByHash(messageHash: string): Promise<Raw<Message>>;
 
+  getMessageByHashWithNoCache(messageHash: string): Promise<Raw<Message>>;
+
   getMessagesBySafe(args: {
     safeAddress: Address;
     limit?: number;
@@ -275,4 +281,15 @@ export interface ITransactionApi {
   clearMessagesBySafe(args: { safeAddress: Address }): Promise<void>;
 
   clearMessagesByHash(args: { messageHash: string }): Promise<void>;
+
+  getPrivateQueueMode(
+    safeAddress: Address,
+  ): Promise<Raw<PrivateQueueModeRecord>>;
+
+  putPrivateQueueMode(
+    safeAddress: Address,
+    body: PrivateQueueModeUpdate,
+  ): Promise<Raw<PrivateQueueModeRecord>>;
+
+  clearPrivateQueueMode(safeAddress: Address): Promise<void>;
 }

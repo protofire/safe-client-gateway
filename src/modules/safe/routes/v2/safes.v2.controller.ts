@@ -10,6 +10,8 @@ import {
   Get,
   ParseBoolPipe,
   Query,
+  Res,
+  UseGuards,
 } from '@nestjs/common';
 import { SafeOverview } from '@/modules/safe/routes/entities/safe-overview.entity';
 import {
@@ -20,6 +22,11 @@ import { ValidationPipe } from '@/validation/pipes/validation.pipe';
 import { AddressSchema } from '@/validation/entities/schemas/address.schema';
 import type { Address } from 'viem';
 import { SafesV2Service } from './safes.v2.service';
+import type { Response } from 'express';
+import { AuthPayload } from '@/modules/auth/domain/entities/auth-payload.entity';
+import { Auth } from '@/modules/auth/routes/decorators/auth.decorator';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { toPrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
 
 @ApiTags('safes')
 @Controller({
@@ -77,8 +84,11 @@ export class SafesV2Controller {
     isArray: true,
     description: 'Array of Safe overviews with balances and metadata',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('safes')
   async getSafeOverview(
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Query('currency') currency: string,
     @Query('safes', new ValidationPipe(Caip10AddressesSchema))
     addresses: Caip10Addresses,
@@ -95,6 +105,7 @@ export class SafesV2Controller {
       trusted,
       excludeBalance,
       walletAddress,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 }
