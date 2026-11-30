@@ -58,6 +58,7 @@ import {
 } from '@/logging/logging.interface';
 import { UsersModule } from '@/modules/users/users.module';
 import { SpacesModule } from '@/modules/spaces/spaces.module';
+import { PasskeysModule } from '@/modules/passkeys/passkeys.module';
 import { BullModule } from '@nestjs/bullmq';
 import { CsvExportModule } from '@/modules/csv-export/csv-export.module';
 import { SafeShieldModule } from '@/modules/safe-shield/safe-shield.module';
@@ -72,6 +73,7 @@ export class AppModule implements NestModule {
       users: isUsersFeatureEnabled,
       email: isEmailFeatureEnabled,
       zerionPositions: isZerionPositionsFeatureEnabled,
+      passkeys: isPasskeysFeatureEnabled,
     } = configFactory()['features'];
 
     return {
@@ -100,6 +102,7 @@ export class AppModule implements NestModule {
         MessagesModule,
         ...(isUsersFeatureEnabled ? [UsersModule, SpacesModule] : []),
         OwnersModule,
+        ...(isPasskeysFeatureEnabled ? [PasskeysModule] : []),
         RelayModule,
         RootModule,
         SafeAppsModule,
