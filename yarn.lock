@@ -2885,12 +2885,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@safe-global/safe-deployments@npm:1.37.51":
-  version: 1.37.51
-  resolution: "@safe-global/safe-deployments@npm:1.37.51"
+"@safe-global/safe-deployments@npm:1.37.64":
+  version: 1.37.64
+  resolution: "@safe-global/safe-deployments@npm:1.37.64"
   dependencies:
     semver: "npm:^7.6.2"
-  checksum: 10/25f2ae53812bcf282de9468bc0a3cc60464db1ade1910d8af839ac84ec38a80a5e4bd1a28aefc311f7eb1bbe8c3b1794ddc909da407b856c7b98c5c8dcb5d625
+  checksum: 10/14a82f4aaf2b08682ae1bc14a4cd2090476d55cda3b2ef63358c175703a2d85d285b3e80d19c9bce782c5bcd8c6c1abd54b272ca5d806ab0c9e9982015b79749
   languageName: node
   linkType: hard
 
@@ -9805,7 +9805,7 @@ __metadata:
     "@nestjs/swagger": "npm:^11.3.2"
     "@nestjs/testing": "npm:11.1.12"
     "@nestjs/typeorm": "npm:11.0.0"
-    "@safe-global/safe-deployments": "npm:1.37.51"
+    "@safe-global/safe-deployments": "npm:1.37.64"
     "@smithy/util-stream": "npm:4.5.5"
     "@types/amqplib": "npm:0"
     "@types/cookie-parser": "npm:1.4.8"
