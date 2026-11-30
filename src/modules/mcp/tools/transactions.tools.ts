@@ -28,6 +28,7 @@ import { ExecutionDetailsType } from '@/modules/transactions/routes/entities/tra
 import type { MultisigExecutionDetails } from '@/modules/transactions/routes/entities/transaction-details/multisig-execution-details.entity';
 import type { TransactionDetails } from '@/modules/transactions/routes/entities/transaction-details/transaction-details.entity';
 import { CreationTransactionMapper } from '@/modules/transactions/routes/mappers/creation-transaction/creation-transaction.mapper';
+import { anonymousPrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
 import { TRANSACTION_ID_SEPARATOR } from '@/modules/transactions/routes/constants';
 import type { TransactionsService } from '@/modules/transactions/routes/transactions.service';
 import { AddressSchema } from '@/validation/entities/schemas/address.schema';
@@ -180,6 +181,7 @@ export function transactionsTools(
           chainId,
           safeAddress,
           trusted: true,
+          caller: anonymousPrivateQueueCaller(),
           ...pageRequest(cursor),
         });
         return {
@@ -208,6 +210,7 @@ export function transactionsTools(
           timezoneOffsetMs: 0,
           onlyTrusted: true,
           showImitations: false,
+          caller: anonymousPrivateQueueCaller(),
           ...pageRequest(cursor),
         });
         return {
@@ -254,7 +257,11 @@ export function transactionsTools(
         }
         try {
           return detailsOf(
-            await transactionsService.getById({ chainId, txId }),
+            await transactionsService.getById({
+              chainId,
+              txId,
+              caller: anonymousPrivateQueueCaller(),
+            }),
           );
         } catch (error) {
           if (error instanceof HttpException && error.getStatus() === 400) {

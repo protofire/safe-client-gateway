@@ -32,6 +32,7 @@ export class CacheRouter {
   private static readonly MULTISIG_TRANSACTIONS_KEY = 'multisig_transactions';
   private static readonly NATIVE_COIN_PRICE_KEY = 'native_coin_price';
   private static readonly OWNERS_SAFE_KEY = 'owner_safes';
+  private static readonly PRIVATE_QUEUE_KEY = 'private_queue';
   private static readonly RATE_LIMIT_KEY = 'rate_limit';
   private static readonly RELAY_KEY = 'relay';
   private static readonly RPC_REQUESTS_KEY = 'rpc_requests';
@@ -176,6 +177,20 @@ export class CacheRouter {
     safeAddress: Address;
   }): string {
     return `${args.chainId}_${CacheRouter.SAFE_KEY}_${args.safeAddress}`;
+  }
+
+  static getPrivateQueueModeCacheDir(args: {
+    chainId: string;
+    safeAddress: Address;
+  }): CacheDir {
+    return new CacheDir(CacheRouter.getPrivateQueueModeCacheKey(args), '');
+  }
+
+  static getPrivateQueueModeCacheKey(args: {
+    chainId: string;
+    safeAddress: Address;
+  }): string {
+    return `${args.chainId}_${CacheRouter.PRIVATE_QUEUE_KEY}_${args.safeAddress}`;
   }
 
   static getIsSafeCacheDir(args: {

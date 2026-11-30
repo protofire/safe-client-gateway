@@ -43,6 +43,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { RootModule } from '@/modules/root/root.module';
 import { AlertsModule } from '@/modules/alerts/alerts.module';
 import { RecoveryModule } from '@/modules/recovery/recovery.module';
+import { PrivateQueueModule } from '@/modules/private-queue/private-queue.module';
 import { RelayModule } from '@/modules/relay/relay.module';
 import { ZodErrorFilter } from '@/routes/common/filters/zod-error.filter';
 import { CacheControlInterceptor } from '@/routes/common/interceptors/cache-control.interceptor';
@@ -103,6 +104,7 @@ export class AppModule implements NestModule {
         ...(isUsersFeatureEnabled ? [UsersModule, SpacesModule] : []),
         OwnersModule,
         ...(isPasskeysFeatureEnabled ? [PasskeysModule] : []),
+        PrivateQueueModule,
         RelayModule,
         RootModule,
         SafeAppsModule,

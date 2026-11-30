@@ -10,6 +10,7 @@ import { SafeAppsModule } from '@/modules/safe-apps/safe-apps.module';
 import { SafeRepositoryModule } from '@/modules/safe/domain/safe.repository.interface';
 import { StakingModule } from '@/modules/staking/staking.module';
 import { TransactionsModule } from '@/modules/transactions/transactions.module';
+import { PrivateQueueRepositoryModule } from '@/modules/private-queue/domain/private-queue.repository.interface';
 import { DelegatesV2RepositoryModule } from '@/modules/delegate/domain/v2/delegates.v2.repository.interface';
 
 @Module({
@@ -21,6 +22,7 @@ import { DelegatesV2RepositoryModule } from '@/modules/delegate/domain/v2/delega
     DelegatesV2RepositoryModule,
     EarnModule,
     MessagesModule,
+    PrivateQueueRepositoryModule,
     SafeAppsModule,
     SafeRepositoryModule,
     StakingModule,

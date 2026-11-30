@@ -4,6 +4,12 @@ import { faker } from '@faker-js/faker';
 import { DataSourceError } from '@/domain/errors/data-source.error';
 import { callTool } from '@/modules/mcp/tools/__tests__/call-tool';
 import { transactionsTools } from '@/modules/mcp/tools/transactions.tools';
+import { AuthPayload } from '@/modules/auth/domain/entities/auth-payload.entity';
+
+// MCP tools have no wallet session: a private queue stays hidden from them
+const anonymousCaller = expect.objectContaining({
+  authPayload: new AuthPayload(),
+});
 
 describe('transaction tools', () => {
   const service = {
@@ -79,8 +85,10 @@ describe('transaction tools', () => {
       const call = service.getTransactionQueue.mock.calls[0][0] as {
         paginationData: object;
         routeUrl: URL;
+        caller: object;
       };
       expect(call.paginationData).toMatchObject({ limit: 20, offset: 0 });
+      expect(call.caller).toEqual(anonymousCaller);
       expect(call.routeUrl.toString()).toBe(
         'https://mcp.invalid/?cursor=limit%3D20%26offset%3D0',
       );
@@ -148,6 +156,7 @@ describe('transaction tools', () => {
           timezoneOffsetMs: 0,
           onlyTrusted: true,
           showImitations: false,
+          caller: anonymousCaller,
         }),
       );
     });
@@ -332,6 +341,7 @@ describe('transaction tools', () => {
         expect(service.getById).toHaveBeenLastCalledWith({
           chainId: '1',
           txId,
+          caller: anonymousCaller,
         });
       }
     });
