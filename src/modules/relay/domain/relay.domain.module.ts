@@ -19,6 +19,7 @@ import { IRelayManager } from '@/modules/relay/domain/interfaces/relay-manager.i
 import { SanctionsListService } from '@/modules/relay/domain/sanctions/sanctions-list.service';
 import { ScreeningAddressesMapper } from '@/modules/relay/domain/sanctions/screening-addresses.mapper';
 import { RelayScreeningService } from '@/modules/relay/domain/sanctions/relay-screening.service';
+import { AddressScreeningService } from '@/modules/relay/domain/sanctions/address-screening.service';
 
 @Module({
   imports: [
@@ -42,11 +43,12 @@ import { RelayScreeningService } from '@/modules/relay/domain/sanctions/relay-sc
     SanctionsListService,
     ScreeningAddressesMapper,
     RelayScreeningService,
+    AddressScreeningService,
     {
       provide: IRelayManager,
       useClass: RelayManager,
     },
   ],
-  exports: [RelayRepository],
+  exports: [RelayRepository, AddressScreeningService],
 })
 export class RelayDomainModule {}
