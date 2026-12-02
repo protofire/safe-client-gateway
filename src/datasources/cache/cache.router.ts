@@ -77,6 +77,8 @@ export class CacheRouter {
   private static readonly ZERION_COLLECTIBLES_KEY = 'zerion_collectibles';
   private static readonly ZERION_POSITIONS_KEY = 'zerion_positions';
   private static readonly ZERION_CHAINS_KEY = 'zerion_chains';
+  private static readonly SAFE_OVERVIEW_PORTFOLIO_KEY =
+    'safe_overview_portfolio';
   private static readonly PORTFOLIO_KEY = 'portfolio';
   private static readonly ORM_QUERY_CACHE_KEY = 'orm_query_cache';
   private static readonly TRANSACTIONS_EXPORT_KEY = 'transactions_export';
@@ -954,6 +956,27 @@ export class CacheRouter {
     return new CacheDir(
       CacheRouter.getPortfolioCacheKey(args),
       `${args.fiatCode.toUpperCase()}${trustedSuffix}${testnetSuffix}`,
+    );
+  }
+
+  /**
+   * Where the Safe overview keeps the raw Zerion answer for one wallet.
+   * Kept apart from {@link getPortfolioCacheDir}, which holds the portfolio
+   * route's mapped result: the two have different shapes.
+   */
+  static getSafeOverviewPortfolioCacheDir(
+    wallet: Address,
+    variant: { currency: string; isTestnet: boolean; onlyNonTrash: boolean },
+  ): CacheDir {
+    const field = [
+      variant.currency.toUpperCase(),
+      variant.isTestnet ? 'testnet' : 'mainnet',
+      variant.onlyNonTrash ? 'non_trash' : 'all_tokens',
+    ].join(':');
+
+    return new CacheDir(
+      `${CacheRouter.SAFE_OVERVIEW_PORTFOLIO_KEY}_${wallet}`,
+      field,
     );
   }
 

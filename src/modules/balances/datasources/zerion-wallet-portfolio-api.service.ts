@@ -17,6 +17,7 @@ import {
   ICacheService,
 } from '@/datasources/cache/cache.service.interface';
 import { CacheRouter } from '@/datasources/cache/cache.router';
+import type { CacheDir } from '@/datasources/cache/entities/cache-dir.entity';
 import { LoggingService, ILoggingService } from '@/logging/logging.interface';
 import { LogType } from '@/domain/common/entities/log-type.entity';
 
@@ -45,9 +46,30 @@ export interface IZerionWalletPortfolioApi {
 
 @Injectable()
 export class ZerionWalletPortfolioApi implements IZerionWalletPortfolioApi {
-  private static readonly CACHE_TTL_SECONDS = 10;
+  private static readonly FAILURE_COOLDOWN_MS = 5_000;
   private readonly apiKey: string | undefined;
   private readonly baseUri: string;
+  private readonly portfolioLifetimeSeconds: number;
+  /**
+   * Lookups that have started and not finished yet, by cache entry. A Safe
+   * overview asks for the same wallet once per chain at the same moment, so
+   * those callers wait on one lookup. Same approach as the in-flight request
+   * cache of NetworkModule.
+   */
+  private readonly lookupsInProgress: Record<
+    string,
+    Promise<ZerionWalletPortfolio>
+  > = {};
+  /**
+   * Lookups that Zerion recently failed, by cache entry, with the failure and
+   * the time until which it is handed back without asking Zerion again. Keeps
+   * a rate-limited or unavailable Zerion from being called on every overview.
+   * Held in memory, so each instance cools down on its own.
+   */
+  private readonly recentFailures: Record<
+    string,
+    { error: unknown; retryAfterMs: number }
+  > = {};
 
   constructor(
     @Inject(IConfigurationService)
@@ -64,21 +86,73 @@ export class ZerionWalletPortfolioApi implements IZerionWalletPortfolioApi {
     this.baseUri = this.configurationService.getOrThrow<string>(
       'balances.providers.zerion.baseUri',
     );
+    this.portfolioLifetimeSeconds =
+      this.configurationService.getOrThrow<number>(
+        'balances.providers.zerion.overviewCacheTtlSeconds',
+      );
   }
 
-  async getPortfolio(args: {
+  getPortfolio(args: {
     address: Address;
     currency: string;
     isTestnet: boolean;
     trusted?: boolean;
     excludeSpam?: boolean;
   }): Promise<ZerionWalletPortfolio> {
-    const cacheDir = CacheRouter.getPortfolioCacheDir({
-      address: args.address,
-      fiatCode: args.currency,
-      isTestnet: args.isTestnet,
-    });
+    const onlyNonTrash = Boolean(args.trusted || args.excludeSpam);
+    const cacheDir = CacheRouter.getSafeOverviewPortfolioCacheDir(
+      args.address,
+      { currency: args.currency, isTestnet: args.isTestnet, onlyNonTrash },
+    );
+    const lookupId = `${cacheDir.key}/${cacheDir.field}`;
 
+    const recentFailure = this.recentFailures[lookupId];
+    if (recentFailure && Date.now() < recentFailure.retryAfterMs) {
+      return Promise.reject(recentFailure.error);
+    }
+
+    if (!(lookupId in this.lookupsInProgress)) {
+      this.lookupsInProgress[lookupId] = this.readCacheOrAskZerion({
+        ...args,
+        onlyNonTrash,
+        cacheDir,
+      })
+        .catch((error: unknown) => {
+          // A schema mismatch is not cooled down: it should surface every time
+          if (!(error instanceof ZodError)) {
+            this.rememberFailure(lookupId, error);
+          }
+          throw error;
+        })
+        .finally(() => {
+          delete this.lookupsInProgress[lookupId];
+        });
+    }
+
+    return this.lookupsInProgress[lookupId];
+  }
+
+  private rememberFailure(lookupId: string, error: unknown): void {
+    const now = Date.now();
+    for (const [id, failure] of Object.entries(this.recentFailures)) {
+      if (failure.retryAfterMs <= now) {
+        delete this.recentFailures[id];
+      }
+    }
+    this.recentFailures[lookupId] = {
+      error,
+      retryAfterMs: now + ZerionWalletPortfolioApi.FAILURE_COOLDOWN_MS,
+    };
+  }
+
+  private async readCacheOrAskZerion(args: {
+    address: Address;
+    currency: string;
+    isTestnet: boolean;
+    onlyNonTrash: boolean;
+    cacheDir: CacheDir;
+  }): Promise<ZerionWalletPortfolio> {
+    const { cacheDir } = args;
     const { key, field } = cacheDir;
 
     const cached = await this.cacheService.hGet(cacheDir);
@@ -96,7 +170,7 @@ export class ZerionWalletPortfolioApi implements IZerionWalletPortfolioApi {
       'filter[positions]': 'no_filter',
     };
 
-    if (args.trusted || args.excludeSpam) {
+    if (args.onlyNonTrash) {
       params['filter[trash]'] = 'only_non_trash';
     }
 
@@ -114,7 +188,7 @@ export class ZerionWalletPortfolioApi implements IZerionWalletPortfolioApi {
       await this.cacheService.hSet(
         cacheDir,
         JSON.stringify(portfolio),
-        ZerionWalletPortfolioApi.CACHE_TTL_SECONDS,
+        this.portfolioLifetimeSeconds,
       );
 
       return portfolio;

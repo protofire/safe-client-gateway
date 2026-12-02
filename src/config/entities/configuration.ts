@@ -98,6 +98,10 @@ export default () => ({
         limitCalls: parseInt(
           process.env.ZERION_RATE_LIMIT_CALLS_BY_PERIOD ?? `${2}`,
         ),
+        // How long the Safe overview reuses one Zerion answer for a wallet
+        overviewCacheTtlSeconds: parseInt(
+          process.env.SAFE_OVERVIEW_ZERION_CACHE_TTL_SECONDS ?? `${10}`,
+        ),
       },
     },
   },
