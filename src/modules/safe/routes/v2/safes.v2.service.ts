@@ -46,6 +46,7 @@ export class SafesV2Service {
     currency: string;
     addresses: Caip10Addresses;
     trusted: boolean;
+    excludeBalance: boolean;
     walletAddress?: Address;
     caller: PrivateQueueCaller;
   }): Promise<Array<SafeOverview>> {
@@ -66,12 +67,14 @@ export class SafesV2Service {
         });
 
         const [fiatBalance, queue] = await Promise.all([
-          this.getFiatBalance({
-            chain,
-            safeAddress: address,
-            currency: args.currency,
-            trusted: args.trusted,
-          }),
+          args.excludeBalance
+            ? null
+            : this.getFiatBalance({
+                chain,
+                safeAddress: address,
+                currency: args.currency,
+                trusted: args.trusted,
+              }),
           this.privateQueueAccessService.getQueueSummary({
             chainId,
             safe,
@@ -93,7 +96,7 @@ export class SafesV2Service {
           chainId,
           safe.threshold,
           safe.owners.map((ownerAddress) => new AddressInfo(ownerAddress)),
-          getNumberString(fiatBalance),
+          fiatBalance === null ? null : getNumberString(fiatBalance),
           queue.count,
           awaitingConfirmation,
         );
