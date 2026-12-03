@@ -57,6 +57,7 @@ export default (): ReturnType<typeof configuration> => ({
         ),
         limitPeriodSeconds: faker.number.int({ min: 1, max: 10 }),
         limitCalls: faker.number.int({ min: 1, max: 5 }),
+        overviewCacheTtlSeconds: faker.number.int({ min: 10, max: 300 }),
       },
     },
   },
