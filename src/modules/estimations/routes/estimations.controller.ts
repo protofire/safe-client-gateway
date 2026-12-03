@@ -1,4 +1,13 @@
-import { Body, Controller, HttpCode, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  Param,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiOkResponse,
   ApiTags,
@@ -14,6 +23,10 @@ import { ValidationPipe } from '@/validation/pipes/validation.pipe';
 import { GetEstimationDtoSchema } from '@/modules/estimations/routes/entities/schemas/get-estimation.dto.schema';
 import { AddressSchema } from '@/validation/entities/schemas/address.schema';
 import type { Address } from 'viem';
+import { AuthPayload } from '@/modules/auth/domain/entities/auth-payload.entity';
+import { Auth } from '@/modules/auth/routes/decorators/auth.decorator';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { toPrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
 
 @ApiTags('estimations')
 @Controller({
@@ -53,9 +66,12 @@ export class EstimationsController {
     description: 'Invalid transaction parameters or estimation failed',
   })
   @HttpCode(200)
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Post('chains/:chainId/safes/:address/multisig-transactions/estimations')
   async getEstimation(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('address', new ValidationPipe(AddressSchema)) address: Address,
     @Body(new ValidationPipe(GetEstimationDtoSchema))
     getEstimationDto: GetEstimationDto,
@@ -64,6 +80,7 @@ export class EstimationsController {
       chainId,
       address,
       getEstimationDto,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 }

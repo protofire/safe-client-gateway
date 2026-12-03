@@ -25,6 +25,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import memoize from 'lodash/memoize';
 import type { MemoizedFunction } from 'lodash';
 import { EarnRepository } from '@/modules/earn/domain/earn.repository';
+import { IPrivateQueueRepository } from '@/modules/private-queue/domain/private-queue.repository.interface';
 
 @Injectable()
 export class EventCacheHelper {
@@ -61,6 +62,8 @@ export class EventCacheHelper {
     private readonly loggingService: ILoggingService,
     @Inject(CacheService)
     private readonly cacheService: ICacheService,
+    @Inject(IPrivateQueueRepository)
+    private readonly privateQueueRepository: IPrivateQueueRepository,
   ) {
     this.isSupportedChainMemo = memoize(
       this.chainsRepository.isSupportedChain.bind(this.chainsRepository),
@@ -104,6 +107,8 @@ export class EventCacheHelper {
       this.onTransactionEventDelegate.bind(this),
     [TransactionEventType.UPDATED_DELEGATE]:
       this.onTransactionEventDelegate.bind(this),
+    [TransactionEventType.PRIVATE_QUEUE_UPDATED]:
+      this.onTransactionEventPrivateQueueUpdated.bind(this),
     [ConfigEventType.CHAIN_UPDATE]: this.onConfigEventChainUpdate.bind(this),
     [ConfigEventType.SAFE_APPS_UPDATE]:
       this.onConfigEventSafeAppsUpdate.bind(this),
@@ -136,6 +141,9 @@ export class EventCacheHelper {
       case TransactionEventType.MESSAGE_CREATED:
       case TransactionEventType.MESSAGE_CONFIRMATION:
         this._logMessageEvent(event);
+        break;
+      case TransactionEventType.PRIVATE_QUEUE_UPDATED:
+        this._logSafeEvent(event);
         break;
       case TransactionEventType.NEW_DELEGATE:
       case TransactionEventType.UPDATED_DELEGATE:
@@ -503,6 +511,35 @@ export class EventCacheHelper {
     ];
   }
 
+  private onTransactionEventPrivateQueueUpdated(
+    event: Extract<Event, { type: TransactionEventType.PRIVATE_QUEUE_UPDATED }>,
+  ): Array<Promise<void>> {
+    // Sent instead of the per-transaction and message events of a Safe with a
+    // private queue, and on a mode switch. It carries no safeTxHash, so it affects:
+    // - queued transactions and history – clear multisig transactions
+    // - the safe info (txQueuedTag, nonce) – clear safe
+    // - the private queue mode of the Safe
+    // - the messages associated to the Safe
+    return [
+      this.safeRepository.clearMultisigTransactions({
+        chainId: event.chainId,
+        safeAddress: event.address,
+      }),
+      this.safeRepository.clearSafe({
+        chainId: event.chainId,
+        address: event.address,
+      }),
+      this.privateQueueRepository.clearMode({
+        chainId: event.chainId,
+        safeAddress: event.address,
+      }),
+      this.messagesRepository.clearMessagesBySafe({
+        chainId: event.chainId,
+        safeAddress: event.address,
+      }),
+    ];
+  }
+
   // Config Service events
 
   private onConfigEventChainUpdate(
@@ -622,6 +659,17 @@ export class EventCacheHelper {
       address: event.address,
       chain_id: event.chainId,
       message_hash: event.messageHash,
+    });
+  }
+
+  private _logSafeEvent(
+    event: Extract<Event, { type: TransactionEventType.PRIVATE_QUEUE_UPDATED }>,
+  ): void {
+    this.loggingService.info({
+      type: EventCacheHelper.HOOK_TYPE,
+      event_type: event.type,
+      address: event.address,
+      chain_id: event.chainId,
     });
   }
 

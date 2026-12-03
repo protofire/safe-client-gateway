@@ -9,10 +9,16 @@ import { MessageVerifierHelper } from '@/modules/messages/domain/helpers/message
 import { MessagesController } from '@/modules/messages/routes/messages.controller';
 import { MessagesService } from '@/modules/messages/routes/messages.service';
 import { MessageMapper } from '@/modules/messages/routes/mappers/message-mapper';
+import { AuthModule } from '@/modules/auth/auth.module';
+import { AuthGuard } from '@/modules/auth/routes/guards/auth.guard';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { PrivateQueueModule } from '@/modules/private-queue/private-queue.module';
 
 @Module({
   imports: [
     AddressInfoModule,
+    AuthModule,
+    PrivateQueueModule,
     TransactionApiManagerModule,
     SafeRepositoryModule,
     SafeAppsModule,
@@ -22,6 +28,8 @@ import { MessageMapper } from '@/modules/messages/routes/mappers/message-mapper'
       provide: IMessagesRepository,
       useClass: MessagesRepository,
     },
+    AnonymousFallbackAuthGuard,
+    AuthGuard,
     MessageVerifierHelper,
     MessagesService,
     MessageMapper,
