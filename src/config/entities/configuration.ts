@@ -253,7 +253,8 @@ export default () => ({
     // Support both new (FF_ZERION_ENABLED) and legacy (FF_ZERION_BALANCES_CHAIN_IDS) env vars
     zerionBalancesEnabled:
       !!process.env.FF_ZERION_ENABLED ||
-      !!process.env.FF_ZERION_BALANCES_CHAIN_IDS,
+      !!process.env.FF_ZERION_BALANCES_CHAIN_IDS ||
+      !!process.env.ZERION_API_KEY,
     zerionPositions:
       process.env.FF_ZERION_POSITIONS_DISABLED?.toLowerCase() !== 'true',
     debugLogs: process.env.FF_DEBUG_LOGS?.toLowerCase() === 'true',
