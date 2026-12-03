@@ -791,5 +791,78 @@ describe('Safes V2 Controller Overview', () => {
         }),
       );
     });
+
+    describe('exclude_balance', () => {
+      const overviewWithoutBalance = async (
+        chainName: string | null,
+      ): Promise<void> => {
+        const chain = chainBuilder()
+          .with('chainId', chainName ? zerionChainId : nonZerionChainId)
+          .with('isTestnet', false)
+          .with('balancesProvider', { chainName, enabled: chainName !== null })
+          .build();
+        const safeInfo = safeBuilder().build();
+        const queuedTransactions = pageBuilder()
+          .with('results', [])
+          .with('count', 0)
+          .build();
+        const requestedUrls: Array<string> = [];
+
+        networkService.get.mockImplementation(({ url }) => {
+          requestedUrls.push(url);
+          switch (url) {
+            case `${safeConfigUrl}/api/v1/chains/${chain.chainId}`: {
+              return Promise.resolve({ data: rawify(chain), status: 200 });
+            }
+            case `${chain.transactionService}/api/v1/safes/${safeInfo.address}`: {
+              return Promise.resolve({ data: rawify(safeInfo), status: 200 });
+            }
+            case `${chain.transactionService}/api/v2/safes/${safeInfo.address}/multisig-transactions/`: {
+              return Promise.resolve({
+                data: rawify(queuedTransactions),
+                status: 200,
+              });
+            }
+            default: {
+              return Promise.reject(`No matching rule for url: ${url}`);
+            }
+          }
+        });
+
+        await request(app.getHttpServer())
+          .get(
+            `/v2/safes?currency=USD&exclude_balance=true&safes=${chain.chainId}:${safeInfo.address}`,
+          )
+          .expect(200)
+          .expect(({ body }) =>
+            expect(body).toEqual([
+              expect.objectContaining({
+                chainId: chain.chainId,
+                threshold: safeInfo.threshold,
+                fiatTotal: null,
+                queued: 0,
+              }),
+            ]),
+          );
+
+        expect(requestedUrls).toHaveLength(3);
+      };
+
+      it('should return the Safe with a null fiatTotal and not ask Zerion', async () => {
+        await overviewWithoutBalance('polygon');
+      });
+
+      it('should return the Safe with a null fiatTotal and not ask for its balances', async () => {
+        await overviewWithoutBalance(null);
+      });
+
+      it('should reject a value that is not a boolean', async () => {
+        await request(app.getHttpServer())
+          .get(
+            `/v2/safes?currency=USD&exclude_balance=maybe&safes=${zerionChainId}:${faker.finance.ethereumAddress()}`,
+          )
+          .expect(400);
+      });
+    });
   });
 });
