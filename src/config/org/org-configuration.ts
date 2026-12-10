@@ -184,10 +184,6 @@ export default () => ({
           10,
         ),
         limitCalls: int(process.env.ZERION_RATE_LIMIT_CALLS_BY_PERIOD, 2),
-        overviewCacheTtlSeconds: int(
-          process.env.SAFE_OVERVIEW_ZERION_CACHE_TTL_SECONDS,
-          10,
-        ),
       },
     },
   },
