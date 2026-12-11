@@ -1,3 +1,4 @@
+import gatewayConfiguration from '@/config/entities/configuration';
 import {
   isLoopbackUrl,
   parseCreateAllowlist,
@@ -17,10 +18,11 @@ const flag = (name: string): boolean =>
  * Configuration of cgw-org. Every key is read from an ORG_* variable (or a
  * shared compliance variable), never from the gateway's secrets. The `redis`,
  * `circuitBreaker`, `httpClient`, `log` ... keys below exist because reused
- * gateway modules call getOrThrow on exactly these names.
+ * gateway modules call getOrThrow on exactly these names. Any other key
+ * falls back to the gateway default (see the export at the bottom).
  */
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export default () => ({
+const orgConfiguration = () => ({
   about: {
     name: 'cgw-org',
     version: process.env.APPLICATION_VERSION || 'unknown',
@@ -338,3 +340,38 @@ export default () => ({
     keepAlive: int(process.env.REDIS_KEEP_ALIVE, 30_000),
   },
 });
+
+type Tree = Record<string, unknown>;
+const isTree = (value: unknown): value is Tree =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// Keys present in `top` win, an explicit undefined included; only plain objects are merged
+const overlay = (base: Tree, top: Tree): Tree => {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(top)) {
+    const below = result[key];
+    result[key] =
+      isTree(value) && isTree(below) ? overlay(below, value) : value;
+  }
+  return result;
+};
+
+// The gateway configuration evaluated with an empty environment: defaults only, no gateway variable (secrets included) is read
+const gatewayDefaults = (): Tree => {
+  const env = process.env;
+  process.env = {};
+  try {
+    return gatewayConfiguration();
+  } finally {
+    process.env = env;
+  }
+};
+
+/**
+ * The org configuration on top of the gateway defaults: a key a reused gateway
+ * module starts reading is found here without a matching edit of this file.
+ */
+export default (): ReturnType<typeof orgConfiguration> =>
+  overlay(gatewayDefaults(), orgConfiguration()) as ReturnType<
+    typeof orgConfiguration
+  >;
