@@ -35,6 +35,24 @@ describe('org configuration', () => {
     expect(orgConfiguration().about.name).toBe('cgw-org');
   });
 
+  it.each([
+    'db',
+    'amqp',
+    'application.port',
+    'application.runMigrations',
+    'relay.ozRelayer.baseUri',
+  ])('does not inherit the gateway connection setting %s', (key) => {
+    expect(get(orgConfiguration(), key)).toBeUndefined();
+  });
+
+  it.each([
+    'swaps.api',
+    'balances.providers.zerion.currencies',
+    'bridge.baseUri',
+  ])('takes %s from the gateway', (key) => {
+    expect(get(orgConfiguration(), key)).toBeDefined();
+  });
+
   it('reads no gateway variable besides the ones named in the org configuration', () => {
     const SENTINEL = 'gateway-only-value';
     const allowed = new Set(variables('org-configuration.ts'));
