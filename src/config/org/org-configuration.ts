@@ -1,3 +1,5 @@
+import { omit } from 'lodash';
+import gatewayConfiguration from '@/config/entities/configuration';
 import {
   isLoopbackUrl,
   parseCreateAllowlist,
@@ -14,13 +16,15 @@ const flag = (name: string): boolean =>
  * TX_SERVICE_API_KEY, ETHERSCAN_API_KEY, ORG_PRICES_PROVIDER_API_KEY,
  * ORG_INFURA_API_KEY and the BLOCKLIST_* values. Nothing else, in particular not ZERION_API_KEY.
  *
- * Configuration of cgw-org. Every key is read from an ORG_* variable (or a
- * shared compliance variable), never from the gateway's secrets. The `redis`,
- * `circuitBreaker`, `httpClient`, `log` ... keys below exist because reused
- * gateway modules call getOrThrow on exactly these names.
+ * Configuration of cgw-org, in two layers (see the export at the bottom):
+ * 1. the gateway defaults, evaluated with an empty environment, so no gateway
+ *    variable or secret is read, and without the connection settings;
+ * 2. the values below on top: the ORG_* variables, the shared compliance
+ *    variables and the settings of reused gateway modules that cgw-org lets
+ *    the environment change.
  */
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
-export default () => ({
+const orgConfiguration = () => ({
   about: {
     name: 'cgw-org',
     version: process.env.APPLICATION_VERSION || 'unknown',
@@ -161,24 +165,6 @@ export default () => ({
       zerion: {
         apiKey: undefined, // Zerion is disabled: its key is never read
         baseUri: process.env.ZERION_BASE_URI || 'https://api.zerion.io',
-        currencies: [
-          'USD',
-          'EUR',
-          'ETH',
-          'AUD',
-          'BTC',
-          'CAD',
-          'CHF',
-          'CNY',
-          'GBP',
-          'INR',
-          'JPY',
-          'KRW',
-          'NZD',
-          'RUB',
-          'TRY',
-          'ZAR',
-        ],
         limitPeriodSeconds: int(
           process.env.ZERION_RATE_LIMIT_PERIOD_SECONDS,
           10,
@@ -201,7 +187,6 @@ export default () => ({
   },
   // ---- keys read by the reused transaction mappers (TransactionMappersModule) ----
   bridge: {
-    baseUri: 'https://li.quest',
     // optional: the LI.FI mapper stays off (features.lifiTransactionsMapping); '' keeps getOrThrow from failing the boot
     apiKey: process.env.ORG_BRIDGE_API_KEY ?? '',
   },
@@ -243,19 +228,6 @@ export default () => ({
     },
   },
   swaps: {
-    api: {
-      1: 'https://api.cow.fi/mainnet',
-      56: 'https://api.cow.fi/bnb',
-      100: 'https://api.cow.fi/xdai',
-      137: 'https://api.cow.fi/polygon',
-      8453: 'https://api.cow.fi/base',
-      232: 'https://api.cow.fi/lens',
-      42161: 'https://api.cow.fi/arbitrum_one',
-      43114: 'https://api.cow.fi/avalanche',
-      11155111: 'https://api.cow.fi/sepolia',
-      59144: 'https://api.cow.fi/linea',
-      9745: 'https://api.cow.fi/plasma',
-    },
     explorerBaseUri:
       process.env.SWAPS_EXPLORER_URI || 'https://explorer.cow.fi/',
     restrictApps: flag('SWAPS_RESTRICT_APPS'),
@@ -342,3 +314,47 @@ export default () => ({
     keepAlive: int(process.env.REDIS_KEEP_ALIVE, 30_000),
   },
 });
+
+type Tree = Record<string, unknown>;
+const isTree = (value: unknown): value is Tree =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// Keys present in `top` win, an explicit undefined included; only plain objects are merged
+const overlay = (base: Tree, top: Tree): Tree => {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(top)) {
+    const below = result[key];
+    result[key] =
+      isTree(value) && isTree(below) ? overlay(below, value) : value;
+  }
+  return result;
+};
+
+// Connection settings of the gateway: a reused module that reads one must fail the boot, not connect to a default
+const INFRASTRUCTURE = [
+  'db',
+  'amqp',
+  'application.port',
+  'application.runMigrations',
+  'relay.ozRelayer.baseUri',
+];
+
+// The gateway configuration evaluated with an empty environment: defaults only, no gateway variable (secrets included) is read
+const gatewayDefaults = (): Tree => {
+  const env = process.env;
+  process.env = {};
+  try {
+    return omit(gatewayConfiguration(), INFRASTRUCTURE);
+  } finally {
+    process.env = env;
+  }
+};
+
+/**
+ * The org configuration on top of the gateway defaults: a key a reused gateway
+ * module starts reading is found here without a matching edit of this file.
+ */
+export default (): ReturnType<typeof orgConfiguration> =>
+  overlay(gatewayDefaults(), orgConfiguration()) as ReturnType<
+    typeof orgConfiguration
+  >;
