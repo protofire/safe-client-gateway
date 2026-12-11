@@ -234,7 +234,14 @@ export class MessagesService {
     if (access === 'hidden') {
       throw hiddenNotFoundError();
     }
-    if (access === 'public') {
+    // Messages of a private queue chain are read past the cache: the event
+    // that replaces the message events of a private Safe carries no message
+    // hash, and a switch of the Safe deletes them without events. The chain,
+    // not the caller's access, decides (see TransactionsService.bypassesCache)
+    if (
+      access === 'public' &&
+      !(await this.privateQueueAccessService.isPrivateQueueChain(args.chainId))
+    ) {
       return message;
     }
     this.logWouldHide({
@@ -244,7 +251,6 @@ export class MessagesService {
       route: PrivateQueueRoute.Message,
       count: 1,
     });
-    // The event that replaces the message events of a private Safe carries no message hash
     return this.messagesRepository.getMessageByHashWithNoCache(args);
   }
 

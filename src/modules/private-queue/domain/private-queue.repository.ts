@@ -1,5 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Address, Hex } from 'viem';
+import { DataSourceError } from '@/domain/errors/data-source.error';
 import { ITransactionApiManager } from '@/domain/interfaces/transaction-api.manager.interface';
 import { ILoggingService, LoggingService } from '@/logging/logging.interface';
 import { asError } from '@/logging/utils';
@@ -43,14 +44,41 @@ export class PrivateQueueRepository implements IPrivateQueueRepository {
       const record = await api.getPrivateQueueMode(safeAddress);
       return PrivateQueueModeRecordSchema.parse(record);
     } catch (error) {
-      this.loggingService.warn({
-        type: 'private_queue_mode_unavailable',
+      const log = {
         chainId,
         safe: safeAddress,
         error: asError(error).message,
-      });
+      };
+      if (this.isRefused(error)) {
+        // Every Safe of the chain looks shared with an empty queue until fixed
+        this.loggingService.error({
+          type: 'private_queue_mode_refused',
+          ...log,
+          hint: 'Check TX_SERVICE_API_KEY is in TX_SERVICE_READ_SERVICE_KEYS of the Transaction Service and that it has the private queue endpoint',
+        });
+      } else {
+        this.loggingService.warn({
+          type: 'private_queue_mode_unavailable',
+          ...log,
+        });
+      }
       return this.defaultRecord(safeAddress, 'shared');
     }
+  }
+
+  /**
+   * The Transaction Service answers 404 without a valid service key, and
+   * when its private queue endpoint is not deployed.
+   */
+  private isRefused(error: unknown): boolean {
+    return (
+      error instanceof DataSourceError &&
+      [
+        HttpStatus.UNAUTHORIZED,
+        HttpStatus.FORBIDDEN,
+        HttpStatus.NOT_FOUND,
+      ].includes(error.code ?? 0)
+    );
   }
 
   async setMode(args: {

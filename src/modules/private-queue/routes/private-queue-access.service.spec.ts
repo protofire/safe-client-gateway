@@ -19,6 +19,7 @@ import type { Safe } from '@/modules/safe/domain/entities/safe.entity';
 import type { MultisigTransaction } from '@/modules/safe/domain/entities/multisig-transaction.entity';
 import type { ISafeRepository } from '@/modules/safe/domain/safe.repository.interface';
 import { rawify } from '@/validation/entities/raw.entity';
+import { DataSourceError } from '@/domain/errors/data-source.error';
 
 const transactionApi = {
   getPrivateQueueMode: jest.fn(),
@@ -173,76 +174,64 @@ describe('PrivateQueueAccessService', () => {
     });
   });
 
-  describe('isHidden', () => {
+  describe('getPendingAccess', () => {
+    function anonymousAccess(safeAddress: Address): Promise<unknown> {
+      return target.getPendingAccess({
+        authPayload: new AuthPayload(),
+        chainId: chain.chainId,
+        safeAddress,
+      });
+    }
+
     it.each(['links' as const, 'shared' as const])(
-      'isHidden true for %s in enforce mode',
+      'hidden for %s in enforce mode',
       async (mode) => {
         const record = privateQueueModeRecordBuilder()
           .with('mode', mode)
           .build();
         transactionApi.getPrivateQueueMode.mockResolvedValue(rawify(record));
 
-        await expect(
-          target.isHidden(chain.chainId, record.address),
-        ).resolves.toBe(true);
+        await expect(anonymousAccess(record.address)).resolves.toBe('hidden');
         expect(transactionApi.getPrivateQueueMode).toHaveBeenCalledWith(
           record.address,
         );
       },
     );
 
-    it('isHidden false for off in enforce mode', async () => {
+    it('public for off in enforce mode', async () => {
       const record = privateQueueModeRecordBuilder()
         .with('mode', 'off')
         .build();
       transactionApi.getPrivateQueueMode.mockResolvedValue(rawify(record));
 
-      await expect(
-        target.isHidden(chain.chainId, record.address),
-      ).resolves.toBe(false);
+      await expect(anonymousAccess(record.address)).resolves.toBe('public');
     });
 
-    it('isHidden false in log mode', async () => {
+    it('would_hide in log mode', async () => {
       initTarget('log');
       const record = privateQueueModeRecordBuilder()
         .with('mode', 'shared')
         .build();
       transactionApi.getPrivateQueueMode.mockResolvedValue(rawify(record));
 
-      await expect(
-        target.isHidden(chain.chainId, record.address, {
-          route: 'queued',
-          count: 3,
-        }),
-      ).resolves.toBe(false);
-      expect(loggingService.info).toHaveBeenCalledWith({
-        type: 'private_queue_would_hide',
-        chainId: chain.chainId,
-        safe: record.address,
-        route: 'queued',
-        count: 3,
-      });
+      await expect(anonymousAccess(record.address)).resolves.toBe('would_hide');
     });
 
-    it('isHidden false without a registry call when enforcement is off', async () => {
+    it('public without a registry call when enforcement is off', async () => {
       initTarget('off');
       const safe = safeBuilder().build();
 
-      await expect(target.isHidden(chain.chainId, safe.address)).resolves.toBe(
-        false,
-      );
+      await expect(anonymousAccess(safe.address)).resolves.toBe('public');
       expect(transactionApi.getPrivateQueueMode).not.toHaveBeenCalled();
     });
 
-    it('isHidden false without a registry call when the chain feature is missing', async () => {
+    it('public without a registry call when the chain feature is missing', async () => {
       chainsRepository.getChain.mockResolvedValue(
         chainBuilder().with('features', []).build(),
       );
       const safe = safeBuilder().build();
 
-      await expect(target.isHidden(chain.chainId, safe.address)).resolves.toBe(
-        false,
-      );
+      await expect(anonymousAccess(safe.address)).resolves.toBe('public');
       expect(transactionApiManager.getApi).not.toHaveBeenCalled();
     });
 
@@ -252,9 +241,7 @@ describe('PrivateQueueAccessService', () => {
         new Error('Service unavailable'),
       );
 
-      await expect(target.isHidden(chain.chainId, safe.address)).resolves.toBe(
-        true,
-      );
+      await expect(anonymousAccess(safe.address)).resolves.toBe('hidden');
       await expect(
         target.getStatus({
           authPayload: new AuthPayload(),
@@ -269,7 +256,29 @@ describe('PrivateQueueAccessService', () => {
           safe: safe.address,
         }),
       );
+      expect(loggingService.error).not.toHaveBeenCalled();
     });
+
+    it.each([401, 403, 404])(
+      'mode lookup refused with %s is treated as shared and logged as an error',
+      async (code) => {
+        const safe = safeBuilder().build();
+        transactionApi.getPrivateQueueMode.mockRejectedValue(
+          new DataSourceError('Not found', code),
+        );
+
+        await expect(anonymousAccess(safe.address)).resolves.toBe('hidden');
+        expect(loggingService.error).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'private_queue_mode_refused',
+            chainId: chain.chainId,
+            safe: safe.address,
+            hint: expect.stringContaining('TX_SERVICE_API_KEY'),
+          }),
+        );
+        expect(loggingService.warn).not.toHaveBeenCalled();
+      },
+    );
 
     it('chain config error goes to the registry', async () => {
       chainsRepository.getChain.mockRejectedValue(new Error('Config error'));
@@ -278,9 +287,37 @@ describe('PrivateQueueAccessService', () => {
         .build();
       transactionApi.getPrivateQueueMode.mockResolvedValue(rawify(record));
 
-      await expect(
-        target.isHidden(chain.chainId, record.address),
-      ).resolves.toBe(true);
+      await expect(anonymousAccess(record.address)).resolves.toBe('hidden');
+    });
+  });
+
+  describe('isPrivateQueueChain', () => {
+    it('true with the chain feature, in every enforcement', async () => {
+      for (const enforcement of ['off', 'log', 'enforce'] as const) {
+        initTarget(enforcement);
+        await expect(target.isPrivateQueueChain(chain.chainId)).resolves.toBe(
+          true,
+        );
+      }
+      expect(transactionApi.getPrivateQueueMode).not.toHaveBeenCalled();
+    });
+
+    it('false without the chain feature', async () => {
+      chainsRepository.getChain.mockResolvedValue(
+        chainBuilder().with('features', []).build(),
+      );
+
+      await expect(target.isPrivateQueueChain(chain.chainId)).resolves.toBe(
+        false,
+      );
+    });
+
+    it('true when the chain config cannot be read', async () => {
+      chainsRepository.getChain.mockRejectedValue(new Error('Config error'));
+
+      await expect(target.isPrivateQueueChain(chain.chainId)).resolves.toBe(
+        true,
+      );
     });
   });
 

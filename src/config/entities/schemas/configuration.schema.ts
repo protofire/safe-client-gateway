@@ -141,7 +141,7 @@ export const RootConfigurationSchema = z
     BLOCKAID_CLIENT_API_KEY: z.string().optional(),
     TX_SERVICE_API_KEY: z.string().trim().min(1).optional(),
   })
-  .superRefine((config, ctx) =>
+  .superRefine((config, ctx) => {
     // Check for AWS_* and Blockaid fields in production and staging environments
     [
       'AWS_ACCESS_KEY_ID',
@@ -164,8 +164,20 @@ export const RootConfigurationSchema = z
           path: [field],
         });
       }
-    }),
-  );
+    });
+    // Without the key every private queue Safe looks shared and its queue empty
+    if (
+      config.PRIVATE_QUEUE_ENFORCEMENT &&
+      config.PRIVATE_QUEUE_ENFORCEMENT !== 'off' &&
+      !config.TX_SERVICE_API_KEY
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'is required when PRIVATE_QUEUE_ENFORCEMENT is log or enforce',
+        path: ['TX_SERVICE_API_KEY'],
+      });
+    }
+  });
 
 export type FileStorageType = z.infer<
   typeof RootConfigurationSchema
