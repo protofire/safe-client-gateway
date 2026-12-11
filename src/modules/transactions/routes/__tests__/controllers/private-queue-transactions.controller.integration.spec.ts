@@ -500,6 +500,79 @@ describe('Private queue - Transactions Controller', () => {
         });
     });
 
+    it.each([
+      ['enforcement off', 'off' as const, false],
+      ['log mode, owner', 'log' as const, true],
+      ['enforce, owner', 'enforce' as const, true],
+    ])(
+      'pending details of a private queue chain are read past the cache (%s)',
+      async (_, enforcement, asOwner) => {
+        await app.close();
+        await initApp(enforcement);
+        const fx = await buildFixture();
+        mockNetwork(fx, 'shared');
+        const cookie = asOwner ? [ownerCookie(fx)] : [];
+
+        await request(app.getHttpServer())
+          .get(detailsPath(fx, fx.pending.safeTxHash))
+          .set('Cookie', cookie)
+          .expect(200)
+          .expect(({ body }) => {
+            expect(body.detailedExecutionInfo.confirmations).toHaveLength(1);
+          });
+        // Its events are replaced by PRIVATE_QUEUE_UPDATED, which clears no per-hash entry
+        fx.pending.confirmations = [];
+        mockNetwork(fx, 'shared');
+
+        await request(app.getHttpServer())
+          .get(detailsPath(fx, fx.pending.safeTxHash))
+          .set('Cookie', cookie)
+          .expect(200)
+          .expect(({ body }) => {
+            expect(body.detailedExecutionInfo.confirmations).toHaveLength(0);
+          });
+      },
+    );
+
+    it('pending details deleted by a switch to off are not served from the cache', async () => {
+      const fx = await buildFixture();
+      mockNetwork(fx, 'off');
+      const pendingUrl = txServiceUrl(
+        fx,
+        `/api/v2/multisig-transactions/${fx.pending.safeTxHash}/`,
+      );
+
+      await request(app.getHttpServer())
+        .get(detailsPath(fx, fx.pending.safeTxHash))
+        .expect(200);
+      const mockGet = networkService.get.getMockImplementation()!;
+      networkService.get.mockImplementation((args) => {
+        return args.url === pendingUrl ? notFound(args.url) : mockGet(args);
+      });
+
+      await request(app.getHttpServer())
+        .get(detailsPath(fx, fx.pending.safeTxHash))
+        .expect(404);
+    });
+
+    it('details of a chain without the private queue stay cached', async () => {
+      const fx = await buildFixture([]);
+      mockNetwork(fx, null);
+
+      for (const expected of [1, 1]) {
+        await request(app.getHttpServer())
+          .get(detailsPath(fx, fx.pending.safeTxHash))
+          .expect(200)
+          .expect(({ body }) => {
+            expect(body.detailedExecutionInfo.confirmations).toHaveLength(
+              expected,
+            );
+          });
+        fx.pending.confirmations = [];
+        mockNetwork(fx, null);
+      }
+    });
+
     it('executed details unchanged for anonymous', async () => {
       const fx = await buildFixture();
       mockNetwork(fx, 'shared');
