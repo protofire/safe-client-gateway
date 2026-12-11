@@ -76,35 +76,14 @@ export class PrivateQueueAccessService {
   }
 
   /**
-   * Whether the pending transactions of the Safe are hidden from callers
-   * without {@link canRead}. In `log` mode nothing is hidden, but what would
-   * be is logged.
+   * Whether the private queue is enabled on the chain. Pending transactions
+   * and messages of such a chain are read past the cache: the Transaction
+   * Service replaces their events for a private Safe by one without hashes,
+   * and deletes them without events on a switch, whatever the enforcement here.
    */
-  async isHidden(
-    chainId: string,
-    safeAddress: Address,
-    logContext?: { route: string; count?: number },
-  ): Promise<boolean> {
-    if (this.enforcement === 'off') {
-      return false;
-    }
-    const { mode } = await this.privateQueueRepository.getMode(
-      chainId,
-      safeAddress,
-    );
-    if (!PrivateQueueAccessService.HIDDEN_MODES.includes(mode)) {
-      return false;
-    }
-    if (this.enforcement === 'enforce') {
-      return true;
-    }
-    this.logWouldHide({
-      chainId,
-      safeAddress,
-      route: logContext?.route,
-      count: logContext?.count,
-    });
-    return false;
+  async isPrivateQueueChain(chainId: string): Promise<boolean> {
+    // A chain config read error bypasses the cache (fail-closed)
+    return this.privateQueueRepository.isAvailable(chainId).catch(() => true);
   }
 
   async getPendingAccess(args: {

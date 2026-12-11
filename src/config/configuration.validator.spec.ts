@@ -162,6 +162,45 @@ describe('Configuration validator', () => {
     },
   );
 
+  it.each(['log', 'enforce'])(
+    'should require TX_SERVICE_API_KEY when PRIVATE_QUEUE_ENFORCEMENT is %s',
+    (enforcement) => {
+      process.env.NODE_ENV = 'production';
+      expect(() =>
+        configurationValidator(
+          {
+            ...omit(validConfiguration, 'TX_SERVICE_API_KEY'),
+            PRIVATE_QUEUE_ENFORCEMENT: enforcement,
+          },
+          RootConfigurationSchema,
+        ),
+      ).toThrow(
+        'Configuration is invalid: TX_SERVICE_API_KEY is required when PRIVATE_QUEUE_ENFORCEMENT is log or enforce',
+      );
+      expect(() =>
+        configurationValidator(
+          { ...validConfiguration, PRIVATE_QUEUE_ENFORCEMENT: enforcement },
+          RootConfigurationSchema,
+        ),
+      ).not.toThrow();
+    },
+  );
+
+  it('should not require TX_SERVICE_API_KEY when PRIVATE_QUEUE_ENFORCEMENT is off', () => {
+    process.env.NODE_ENV = 'production';
+    for (const configuration of [
+      omit(validConfiguration, 'TX_SERVICE_API_KEY'),
+      {
+        ...omit(validConfiguration, 'TX_SERVICE_API_KEY'),
+        PRIVATE_QUEUE_ENFORCEMENT: 'off',
+      },
+    ]) {
+      expect(() =>
+        configurationValidator(configuration, RootConfigurationSchema),
+      ).not.toThrow();
+    }
+  });
+
   it('should detect an invalid LOG_LEVEL configuration in production environment', () => {
     process.env.NODE_ENV = 'production';
     const invalidConfiguration: Record<string, unknown> = {
