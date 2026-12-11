@@ -5,10 +5,21 @@ import { IEstimationsRepository } from '@/modules/estimations/domain/estimations
 import { EstimationsRepository } from '@/modules/estimations/domain/estimations.repository';
 import { EstimationsController } from '@/modules/estimations/routes/estimations.controller';
 import { EstimationsService } from '@/modules/estimations/routes/estimations.service';
+import { AuthModule } from '@/modules/auth/auth.module';
+import { AuthGuard } from '@/modules/auth/routes/guards/auth.guard';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { PrivateQueueModule } from '@/modules/private-queue/private-queue.module';
 
 @Module({
-  imports: [TransactionApiManagerModule, SafeRepositoryModule],
+  imports: [
+    AuthModule,
+    PrivateQueueModule,
+    TransactionApiManagerModule,
+    SafeRepositoryModule,
+  ],
   providers: [
+    AnonymousFallbackAuthGuard,
+    AuthGuard,
     {
       provide: IEstimationsRepository,
       useClass: EstimationsRepository,

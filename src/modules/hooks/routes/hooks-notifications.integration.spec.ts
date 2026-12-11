@@ -41,6 +41,7 @@ import { TestNotificationsRepositoryV2Module } from '@/modules/notifications/dom
 import { NotificationsRepositoryV2Module } from '@/modules/notifications/domain/v2/notifications.repository.module';
 import { IQueuesApiService } from '@/modules/queues/datasources/queues-api.service.interface';
 import { reorgDetectedEventBuilder } from '@/modules/hooks/routes/entities/__tests__/reorg-detected.builder';
+import { privateQueueUpdatedEventBuilder } from '@/modules/hooks/routes/entities/__tests__/private-queue-updated.builder';
 import {
   deletedDelegateEventBuilder,
   newDelegateEventBuilder,
@@ -114,6 +115,7 @@ describe('Hook Events for Notifications pt. 1', () => {
       newDelegateEventBuilder().build(),
       updatedDelegateEventBuilder().build(),
       deletedDelegateEventBuilder().build(),
+      privateQueueUpdatedEventBuilder().build(),
     ].map((event) => [event.type, event]),
   )('should not enqueue notifications for %s events', async (_, event) => {
     const cb = getSubscriptionCallback(queuesApiService);
