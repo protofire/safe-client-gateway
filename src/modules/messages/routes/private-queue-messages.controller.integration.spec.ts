@@ -313,6 +313,51 @@ describe('Private queue - Messages Controller', () => {
         });
     });
 
+    it.each([
+      ['enforcement off', 'off' as const, false],
+      ['log mode, owner', 'log' as const, true],
+    ])(
+      'reads a message of a private queue chain without cache (%s)',
+      async (_, enforcement, asOwner) => {
+        await app.close();
+        await initApp(enforcement);
+        const fx = await buildFixture();
+        mockNetwork(fx, 'shared');
+        const cookie = asOwner ? [ownerCookie(fx)] : [];
+
+        await request(app.getHttpServer())
+          .get(messagePath(fx))
+          .set('Cookie', cookie)
+          .expect(200);
+        const modified = faker.date.recent();
+        fx.message.modified = modified;
+
+        await request(app.getHttpServer())
+          .get(messagePath(fx))
+          .set('Cookie', cookie)
+          .expect(200)
+          .expect(({ body }) => {
+            expect(body.modifiedTimestamp).toBe(modified.getTime());
+          });
+      },
+    );
+
+    it('keeps the message of a chain without the private queue cached', async () => {
+      const fx = await buildFixture([]);
+      mockNetwork(fx, null);
+      const modified = fx.message.modified;
+
+      await request(app.getHttpServer()).get(messagePath(fx)).expect(200);
+      fx.message.modified = faker.date.recent();
+
+      await request(app.getHttpServer())
+        .get(messagePath(fx))
+        .expect(200)
+        .expect(({ body }) => {
+          expect(body.modifiedTimestamp).toBe(modified?.getTime() ?? null);
+        });
+    });
+
     it('owner request then anonymous request returns no message', async () => {
       const fx = await buildFixture();
       mockNetwork(fx, 'shared');

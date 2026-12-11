@@ -980,18 +980,25 @@ export class TransactionsService {
   }> {
     const { transaction, access } =
       await this.getMultisigTransactionAccess(args);
-    if (access === 'public') {
+    if (!(await this.bypassesCache({ ...args, access, transaction }))) {
       return { transaction, access };
     }
     return {
-      transaction: await this.readMultisigTransaction({ ...args, access }),
+      transaction: await this.safeRepository
+        .getMultiSigTransactionWithNoCache({
+          chainId: args.chainId,
+          safeTransactionHash: args.safeTxHash,
+        })
+        .catch((error: unknown) => {
+          throw this.withHiddenNotFoundHeaders(error, args.caller);
+        }),
       access,
     };
   }
 
   /**
-   * Transactions of a private Safe are not read from the cache: the event
-   * that replaces the per-transaction events for it carries no safeTxHash.
+   * A transaction just proposed or confirmed, read past the cache when
+   * {@link bypassesCache}.
    */
   private async readMultisigTransaction(args: {
     chainId: string;
@@ -1002,9 +1009,31 @@ export class TransactionsService {
       chainId: args.chainId,
       safeTransactionHash: args.safeTxHash,
     };
-    return args.access === 'public'
-      ? this.safeRepository.getMultiSigTransaction(read)
-      : this.safeRepository.getMultiSigTransactionWithNoCache(read);
+    return (await this.bypassesCache(args))
+      ? this.safeRepository.getMultiSigTransactionWithNoCache(read)
+      : this.safeRepository.getMultiSigTransaction(read);
+  }
+
+  /**
+   * Transactions of a private Safe, and pending ones on a private queue
+   * chain, are not read from the cache: the event that replaces their events
+   * carries no safeTxHash, and a switch of the Safe deletes them without
+   * events. The chain, not the caller's access, decides: an owner gets
+   * `public` access in `log` mode, every caller with enforcement `off`, and
+   * the Transaction Service may enforce while the gateway does not.
+   */
+  private async bypassesCache(args: {
+    chainId: string;
+    access: PendingAccess;
+    transaction?: DomainMultisigTransaction;
+  }): Promise<boolean> {
+    if (args.access !== 'public') {
+      return true;
+    }
+    if (args.transaction?.isExecuted) {
+      return false;
+    }
+    return this.privateQueueAccessService.isPrivateQueueChain(args.chainId);
   }
 
   private logWouldHide(args: {
