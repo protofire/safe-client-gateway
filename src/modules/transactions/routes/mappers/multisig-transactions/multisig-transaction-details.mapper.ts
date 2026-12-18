@@ -38,6 +38,7 @@ export class MultisigTransactionDetailsMapper {
     transaction: MultisigTransaction,
     safe: Safe,
     dataDecoded: DataDecoded | null,
+    options: { hidePending: boolean } = { hidePending: false },
   ): Promise<TransactionDetails> {
     // TODO: This should be located on the domain layer but only route layer exists
     this.transactionVerifier.verifyApiTransaction({
@@ -74,6 +75,7 @@ export class MultisigTransactionDetailsMapper {
         chainId,
         transaction,
         safe,
+        options,
       ),
       this._getRecipientAddressInfo(chainId, transaction.to),
       this.transactionDataMapper.buildTokenInfoIndex({

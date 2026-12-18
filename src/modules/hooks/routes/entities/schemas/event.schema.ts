@@ -11,6 +11,7 @@ import { NewMessageConfirmationEventSchema } from '@/modules/hooks/routes/entiti
 import { OutgoingEtherEventSchema } from '@/modules/hooks/routes/entities/schemas/outgoing-ether.schema';
 import { OutgoingTokenEventSchema } from '@/modules/hooks/routes/entities/schemas/outgoing-token.schema';
 import { PendingTransactionEventSchema } from '@/modules/hooks/routes/entities/schemas/pending-transaction.schema';
+import { PrivateQueueUpdatedEventSchema } from '@/modules/hooks/routes/entities/schemas/private-queue-updated.schema';
 import { ReorgDetectedEventSchema } from '@/modules/hooks/routes/entities/schemas/reorg-detected.schema';
 import { SafeAppsUpdateEventSchema } from '@/modules/hooks/routes/entities/schemas/safe-apps-update.schema';
 import { SafeCreatedEventSchema } from '@/modules/hooks/routes/entities/schemas/safe-created.schema';
@@ -35,6 +36,7 @@ export const EventSchema = z.discriminatedUnion('type', [
   OutgoingEtherEventSchema,
   OutgoingTokenEventSchema,
   PendingTransactionEventSchema,
+  PrivateQueueUpdatedEventSchema,
   ReorgDetectedEventSchema,
   SafeAppsUpdateEventSchema,
   SafeCreatedEventSchema,

@@ -78,7 +78,7 @@ describe('List multisig transactions by Safe - Transactions Controller', () => {
       ),
       { status: 500 } as Response,
     );
-    networkService.get.mockRejectedValueOnce(error);
+    networkService.get.mockRejectedValue(error);
 
     await request(app.getHttpServer())
       .get(`/v1/chains/${chainId}/safes/${safeAddress}/multisig-transactions`)
@@ -88,9 +88,12 @@ describe('List multisig transactions by Safe - Transactions Controller', () => {
         code: 500,
       });
 
-    expect(networkService.get).toHaveBeenCalledTimes(1);
-    expect(networkService.get).toHaveBeenCalledWith({
-      url: `${safeConfigUrl}/api/v1/chains/${chainId}`,
+    // The private queue mode lookup fails closed and reads the config too
+    expect(networkService.get).toHaveBeenCalledTimes(3);
+    networkService.get.mock.calls.forEach(([args]) => {
+      expect(args).toEqual({
+        url: `${safeConfigUrl}/api/v1/chains/${chainId}`,
+      });
     });
   });
 

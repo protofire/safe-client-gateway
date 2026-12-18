@@ -11,6 +11,11 @@ export interface IMessagesRepository {
     messageHash: string;
   }): Promise<Message>;
 
+  getMessageByHashWithNoCache(args: {
+    chainId: string;
+    messageHash: string;
+  }): Promise<Message>;
+
   getMessagesBySafe(args: {
     chainId: string;
     safeAddress: Address;

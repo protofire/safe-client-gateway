@@ -10,6 +10,8 @@ import {
   ParseIntPipe,
   Post,
   Query,
+  Res,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiOkResponse,
@@ -55,6 +57,11 @@ import { TXSMultisigTransaction } from '@/modules/transactions/routes/entities/t
 import { TXSMultisigTransactionPage } from '@/modules/transactions/routes/entities/txs-multisig-transaction-page.entity';
 import { TXSCreationTransaction } from '@/modules/transactions/routes/entities/txs-creation-transaction.entity';
 import type { Address } from 'viem';
+import type { Response } from 'express';
+import { AuthPayload } from '@/modules/auth/domain/entities/auth-payload.entity';
+import { Auth } from '@/modules/auth/routes/decorators/auth.decorator';
+import { AnonymousFallbackAuthGuard } from '@/modules/auth/routes/guards/anonymous-fallback-auth.guard';
+import { toPrivateQueueCaller } from '@/modules/private-queue/routes/entities/private-queue-caller.entity';
 
 @ApiTags('transactions')
 @Controller({
@@ -89,27 +96,35 @@ export class TransactionsController {
   @ApiNotFoundResponse({
     description: 'Transaction not found',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get(`chains/:chainId/transactions/:id`)
   async getTransactionById(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('id') id: string,
   ): Promise<TransactionDetails> {
     return this.transactionsService.getById({
       chainId,
       txId: id,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
   @ApiOkResponse({ type: TXSMultisigTransaction })
   @ApiOperation({ deprecated: true, summary: 'Deprecated' })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/multisig-transactions/:safeTxHash/raw')
   async getDomainMultisigTransactionBySafeTxHash(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeTxHash') safeTxHash: string,
   ): Promise<TXSMultisigTransaction> {
     return this.transactionsService.getDomainMultisigTransactionBySafeTxHash({
       chainId,
       safeTxHash,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -141,9 +156,12 @@ export class TransactionsController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'offset', required: false, type: Number })
   @ApiOperation({ deprecated: true, summary: 'Deprecated' })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/safes/:safeAddress/multisig-transactions/raw')
   async getDomainMultisigTransactions(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
     @Param('failed', new ParseBoolPipe({ optional: true })) failed?: boolean,
@@ -210,6 +228,7 @@ export class TransactionsController {
       ordering,
       limit,
       offset,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -278,9 +297,12 @@ export class TransactionsController {
     type: MultisigTransactionPage,
     description: 'Paginated list of multisig transactions',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/safes/:safeAddress/multisig-transactions')
   async getMultisigTransactions(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @RouteUrlDecorator() routeUrl: URL,
     @PaginationDataDecorator() paginationData: PaginationData,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
@@ -305,6 +327,7 @@ export class TransactionsController {
       value,
       nonce,
       executed,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -337,9 +360,12 @@ export class TransactionsController {
   @ApiNotFoundResponse({
     description: 'Transaction not found',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Delete('chains/:chainId/transactions/:safeTxHash')
   async deleteTransaction(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeTxHash') safeTxHash: string,
     @Body(new ValidationPipe(DeleteTransactionDtoSchema))
     deleteTransactionDto: DeleteTransactionDto,
@@ -348,6 +374,7 @@ export class TransactionsController {
       chainId,
       safeTxHash,
       signature: deleteTransactionDto.signature,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -450,9 +477,12 @@ export class TransactionsController {
     description: 'Transaction not found',
   })
   @HttpCode(200)
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Post('chains/:chainId/transactions/:safeTxHash/confirmations')
   async addConfirmation(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeTxHash') safeTxHash: string,
     @Body(new ValidationPipe(AddConfirmationDtoSchema))
     addConfirmationDto: AddConfirmationDto,
@@ -461,6 +491,7 @@ export class TransactionsController {
       chainId,
       safeTxHash,
       addConfirmationDto,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -642,9 +673,12 @@ export class TransactionsController {
     type: QueuedItemPage,
     description: 'Paginated list of queued transactions',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/safes/:safeAddress/transactions/queued')
   async getTransactionQueue(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @RouteUrlDecorator() routeUrl: URL,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
@@ -658,6 +692,7 @@ export class TransactionsController {
       safeAddress,
       paginationData,
       trusted,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -716,9 +751,12 @@ export class TransactionsController {
     type: TransactionItemPage,
     description: 'Paginated list of historical transactions',
   })
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Get('chains/:chainId/safes/:safeAddress/transactions/history')
   async getTransactionsHistory(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @RouteUrlDecorator() routeUrl: URL,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
@@ -741,6 +779,7 @@ export class TransactionsController {
       onlyTrusted: trusted,
       showImitations: imitation,
       timezone,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
@@ -773,9 +812,12 @@ export class TransactionsController {
     description: 'Invalid transaction data or signature',
   })
   @HttpCode(200)
+  @UseGuards(AnonymousFallbackAuthGuard)
   @Post('chains/:chainId/transactions/:safeAddress/propose')
   async proposeTransaction(
     @Param('chainId') chainId: string,
+    @Auth() authPayload: AuthPayload,
+    @Res({ passthrough: true }) response: Response,
     @Param('safeAddress', new ValidationPipe(AddressSchema))
     safeAddress: Address,
     @Body(new ValidationPipe(ProposeTransactionDtoSchema))
@@ -785,6 +827,7 @@ export class TransactionsController {
       chainId,
       safeAddress,
       proposeTransactionDto,
+      caller: toPrivateQueueCaller(authPayload, response),
     });
   }
 
