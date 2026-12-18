@@ -10,8 +10,8 @@ export class SafeOverview {
   readonly threshold: number;
   @ApiProperty({ type: AddressInfo, isArray: true })
   readonly owners: Array<AddressInfo>;
-  @ApiProperty()
-  readonly fiatTotal: string;
+  @ApiProperty({ type: String, nullable: true })
+  readonly fiatTotal: string | null;
   @ApiProperty()
   readonly queued: number;
   @ApiPropertyOptional({ type: Number, nullable: true })
@@ -22,7 +22,7 @@ export class SafeOverview {
     chainId: string,
     threshold: number,
     owners: Array<AddressInfo>,
-    fiatTotal: string,
+    fiatTotal: string | null,
     queued: number,
     awaitingConfirmation: number | null,
   ) {
