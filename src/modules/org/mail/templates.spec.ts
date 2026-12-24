@@ -74,6 +74,28 @@ describe('mail templates (item 2)', () => {
     );
   });
 
+  it('invitation mail names the product, inviter, organization, role, limits and expiry', () => {
+    const mail = inviteTemplate({
+      orgName: 'Acme',
+      inviterLabel: '0x1234…abcd',
+      acceptUrl: 'https://app.example.com/organizations/invite#token=t',
+    });
+    expect(mail.subject).toBe(
+      'You are invited to join Acme on Protofire Organizations',
+    );
+    expect(mail.text).toContain(
+      '0x1234…abcd invited you to join the organization "Acme" on Protofire Organizations as a Member.',
+    );
+    for (const part of [mail.text, mail.html]) {
+      expect(part).toContain('cannot sign transactions or move funds');
+      expect(part).toContain(
+        'Joining does not make you a signer of any Safe account.',
+      );
+      expect(part).toContain('valid for 7 days');
+      expect(part.replace('any Safe account', '')).not.toMatch(/\bSafe\b/);
+    }
+  });
+
   it.each([
     'admin_removed',
     'admin_demoted',
@@ -101,7 +123,8 @@ describe('mail templates (item 2)', () => {
       expect(part).not.toMatch(/https?:|www\.|href/i);
       expect(part).not.toMatch(/\bSafe\b/);
     }
-    expect(mail.subject).not.toContain('01234567');
+    expect(mail.subject).toBe('Your Protofire Organizations sign-in code');
+    expect(mail.text).toContain('valid for 10 minutes');
     expect(mail.text).toContain('01234567');
     expect(mail.html).toContain('<strong>01234567</strong>');
     expect(mail.text).toContain('We never ask for this code');

@@ -1,4 +1,4 @@
-import { PRODUCT_NAME } from '@/modules/org/common/product';
+import { ORG_PRODUCT_NAME } from '@/modules/org/common/product';
 
 export type InviteMail = {
   orgName: string;
@@ -46,14 +46,20 @@ export function plainName(value: string, neutraliseDomains = false): string {
 export function inviteTemplate(mail: InviteMail): MailContent {
   const orgName = plainName(mail.orgName, true) || 'an organization';
   const inviter = plainName(mail.inviterLabel) || 'An organization admin';
+  const about = [
+    'Members share a view of the linked multisig accounts, contacts and transactions of the organization. The organization cannot sign transactions or move funds.',
+    'Joining does not make you a signer of any Safe account.',
+  ];
   return {
-    subject: `You are invited to join ${orgName}`,
+    subject: `You are invited to join ${orgName} on ${ORG_PRODUCT_NAME}`,
     text: [
-      `${inviter} invited you to the organization "${orgName}".`,
+      `${inviter} invited you to join the organization "${orgName}" on ${ORG_PRODUCT_NAME} as a Member.`,
+      ...about,
       `Accept the invitation (valid for 7 days): ${mail.acceptUrl}`,
     ].join('\n\n'),
     html: [
-      `<p>${escapeHtml(inviter)} invited you to the organization <strong>${escapeHtml(orgName)}</strong>.</p>`,
+      `<p>${escapeHtml(inviter)} invited you to join the organization <strong>${escapeHtml(orgName)}</strong> on ${ORG_PRODUCT_NAME} as a Member.</p>`,
+      ...about.map((line) => `<p>${line}</p>`),
       `<p><a href="${escapeHtml(mail.acceptUrl)}">Accept the invitation</a> (valid for 7 days).</p>`,
     ].join(''),
   };
@@ -107,13 +113,13 @@ export function securityNoticeTemplate(notice: SecurityNotice): MailContent {
 /** The code only: no link to click, nothing an attacker could make look like ours. */
 export function signInCodeTemplate(code: string): MailContent {
   const lines = [
-    `Your ${PRODUCT_NAME} sign-in code is ${code}`,
+    `Your ${ORG_PRODUCT_NAME} sign-in code is ${code}`,
     'It is valid for 10 minutes and works only in the browser where you asked for it.',
     'We never ask for this code. Do not share it with anyone, including anyone who says they are from Protofire.',
     'If you did not ask for it, you can ignore this email.',
   ];
   return {
-    subject: `Your ${PRODUCT_NAME} sign-in code`,
+    subject: `Your ${ORG_PRODUCT_NAME} sign-in code`,
     text: lines.join('\n\n'),
     html: lines
       .map(
