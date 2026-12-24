@@ -448,12 +448,13 @@ export class InvitationsService {
       if (!target || target.status !== 'invited') throw invalidInvitation();
       if (action === 'accept') {
         // the caller's other pending invitations here (wallet and email) go
-        // too: a member removed later could rejoin with them
+        // too: a member removed later could rejoin with them. Not one to a
+        // merely linked email: that mailbox may have a new owner
         await em.query(
           `DELETE FROM members m USING invitations i
            WHERE i.member_id = m.id AND m.org_id = $2 AND m.id <> $3 AND m.status = 'invited'
-             AND i.accepted_at IS NULL AND i.declined_at IS NULL AND ${MATCHES_CALLER}`,
-          [by.userId, invitation.orgId, invitation.memberId],
+             AND i.accepted_at IS NULL AND i.declined_at IS NULL AND ${MATCHES_SESSION}`,
+          [by.userId, invitation.orgId, invitation.memberId, by.sessionId],
         );
       }
       const [other]: Array<{ id: string; status: string }> = await em.query(

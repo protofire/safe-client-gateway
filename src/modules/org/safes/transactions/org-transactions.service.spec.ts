@@ -259,8 +259,18 @@ describe('OrgTransactionsService', () => {
     it.each([
       [
         'fewer decoded entries than actions',
-        [{ to: '0x', dataDecoded: { method: 'transfer', parameters: [] } }],
+        [
+          {
+            to: getAddress(numberToHex(0x2001, { size: 20 })),
+            dataDecoded: { method: 'transfer', parameters: [] },
+          },
+        ],
         ['transfer', null],
+      ],
+      [
+        'an entry decoded for another target',
+        [{ to: SAFE, dataDecoded: { method: 'transfer', parameters: [] } }],
+        [null, null],
       ],
       ['valueDecoded is not an array', { not: 'an array' }, [null, null]],
     ])(

@@ -128,7 +128,8 @@ function withMethods(
   return {
     ...row,
     actions: row.actions.map((a, i) => {
-      const call = inner[i]?.dataDecoded;
+      // never another call's method or parameters beside this target
+      const call = inner[i]?.to === a.to ? inner[i].dataDecoded : null;
       return { ...a, method: call?.method ?? null, ...callParams(call) };
     }),
   };

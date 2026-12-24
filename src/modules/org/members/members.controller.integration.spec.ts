@@ -827,7 +827,11 @@ describe('members and invitations (org)', () => {
       const orgId = await t.createOrg(admin);
       const otherOrg = await t.createOrg(admin, 'Other');
       const to = email();
-      const user = await t.user({ wallet: true, email: to });
+      const user = await t.user({
+        wallet: true,
+        email: to,
+        signedInWith: 'email',
+      });
       const { token } = await inviteEmail(orgId, admin, to);
       await inviteEmail(orgId, admin, email());
       await inviteEmail(otherOrg, admin, to);
@@ -838,6 +842,19 @@ describe('members and invitations (org)', () => {
       expect(await statuses(orgId)).toEqual(['active', 'active', 'invited']);
       expect(await statuses(otherOrg)).toEqual(['active', 'invited']);
       await accept(user, token).expect(404);
+    });
+
+    it('accepting with a wallet keeps the invitation of a merely linked email', async () => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin);
+      const to = email();
+      const user = await t.user({ wallet: true, email: to });
+      await inviteEmail(orgId, admin, to);
+      await inviteWallet(orgId, admin, user.wallet);
+
+      await answer('accept', orgId, user).expect(200);
+
+      expect(await statuses(orgId)).toEqual(['active', 'active', 'invited']);
     });
   });
 
