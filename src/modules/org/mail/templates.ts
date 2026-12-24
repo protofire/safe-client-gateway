@@ -48,7 +48,7 @@ export function inviteTemplate(mail: InviteMail): MailContent {
   const inviter = plainName(mail.inviterLabel) || 'An organization admin';
   const about = [
     'Members share a view of the linked multisig accounts, contacts and transactions of the organization. The organization cannot sign transactions or move funds.',
-    'Joining does not make you a signer of any Safe account.',
+    'Joining does not make you a signer of any multisig account.',
   ];
   return {
     subject: `You are invited to join ${orgName} on ${ORG_PRODUCT_NAME}`,

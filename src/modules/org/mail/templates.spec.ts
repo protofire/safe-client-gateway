@@ -89,10 +89,10 @@ describe('mail templates (item 2)', () => {
     for (const part of [mail.text, mail.html]) {
       expect(part).toContain('cannot sign transactions or move funds');
       expect(part).toContain(
-        'Joining does not make you a signer of any Safe account.',
+        'Joining does not make you a signer of any multisig account.',
       );
       expect(part).toContain('valid for 7 days');
-      expect(part.replace('any Safe account', '')).not.toMatch(/\bSafe\b/);
+      expect(part).not.toMatch(/\bSafe\b/);
     }
   });
 
