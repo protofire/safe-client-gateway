@@ -11,6 +11,7 @@ import {
   linked,
 } from '@/modules/org/safes/transactions/__tests__/model';
 import {
+  callParams,
   MAX_ACTIONS,
   toRow,
   withActions,
@@ -117,5 +118,62 @@ describe('toRow raw fields', () => {
   it('toRow leaves actions to the mapping phase', () => {
     const row = toRow(A, executed(A, 1, T0, { data: batch(2) }), 'history');
     expect(row).toMatchObject({ actions: null, actionsTotal: null });
+  });
+});
+
+describe('callParams', () => {
+  const call = (
+    ...list: Array<unknown>
+  ): NonNullable<Parameters<typeof callParams>[0]> => ({
+    method: 'm',
+    parameters: list.map((value) => ({
+      name: 'p',
+      type: 't',
+      value: value as Required<unknown>,
+    })),
+  });
+  const values = (...list: Array<unknown>): Array<string> | undefined =>
+    callParams(call(...list)).params?.map((p) => p.value);
+
+  it('gives strings: scalars as they are, arrays and tuples as JSON', () => {
+    expect(
+      values(addr(1), '10', 7, true, null, undefined, ['1', ['2', false]]),
+    ).toEqual([addr(1), '10', '7', 'true', 'null', '', '["1",["2",false]]']);
+  });
+
+  it('caps the count at 8 with the real total, and every text at 200 characters', () => {
+    const long = `0x${'ab'.repeat(500)}`;
+    const { params, paramsTotal } = callParams({
+      method: 'm',
+      parameters: Array.from({ length: 12 }, () => ({
+        name: long,
+        type: long,
+        value: [long],
+      })),
+    });
+    expect(params).toHaveLength(8);
+    expect(paramsTotal).toBe(12);
+    for (const text of Object.values(params![0])) {
+      expect(text).toHaveLength(200);
+      expect(text.endsWith('…')).toBe(true);
+    }
+    expect(values('x'.repeat(200))).toEqual(['x'.repeat(200)]);
+  });
+
+  it('drops every invisible character: controls, bidi, separators, fillers', () => {
+    expect(
+      values('a\u202Eb\nc\u2028d\u2029e\u3164f\uFE0Fg\u034Fh\u2800i'),
+    ).toEqual(['abcdefghi']);
+  });
+
+  it('is empty for no parameters, absent for a call that is not decoded', () => {
+    expect(callParams(call())).toEqual({ params: [], paramsTotal: 0 });
+    for (const decoded of [
+      null,
+      undefined,
+      { method: 'm', parameters: null },
+    ]) {
+      expect(callParams(decoded)).toEqual({});
+    }
   });
 });

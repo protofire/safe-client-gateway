@@ -38,6 +38,8 @@ import {
   type QueueSafeRead,
 } from '@/modules/org/safes/transactions/queue-page';
 import {
+  callParams,
+  type DataDecoded,
   multisigId,
   rowKey,
   type MultisigRow,
@@ -105,21 +107,31 @@ export type ListResponse = {
   truncatedSafeIds: Array<string>;
 };
 
-/** Batch actions get the decoded method of the inner call at the same index. */
+/**
+ * Batch actions get the decoded method and parameters of the inner call at
+ * the same index; any other row gets the parameters of its own call.
+ */
 function withMethods(
   row: MultisigRow,
-  decoded: { parameters?: Array<{ valueDecoded?: unknown }> | null } | null,
+  decoded: DataDecoded | null,
 ): MultisigRow {
+  if (row.kind !== 'batch') {
+    const own = callParams(decoded);
+    return {
+      ...row,
+      ...own,
+      ...(own.params && { paramsVerified: decoded?.accuracy === 'FULL_MATCH' }),
+    };
+  }
   const inner = decoded?.parameters?.[0]?.valueDecoded;
   if (!row.actions || !Array.isArray(inner)) return row;
   return {
     ...row,
-    actions: row.actions.map((a, i) => ({
-      ...a,
-      method:
-        (inner[i] as { dataDecoded?: { method?: string } | null } | undefined)
-          ?.dataDecoded?.method ?? null,
-    })),
+    actions: row.actions.map((a, i) => {
+      // never another call's method or parameters beside this target
+      const call = inner[i]?.to === a.to ? inner[i].dataDecoded : null;
+      return { ...a, method: call?.method ?? null, ...callParams(call) };
+    }),
   };
 }
 

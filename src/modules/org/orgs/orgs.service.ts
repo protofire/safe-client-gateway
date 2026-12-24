@@ -7,6 +7,7 @@ import {
 import type { EntityManager } from 'typeorm';
 import { ActivityLog } from '@/modules/org/activity/activity-log.service';
 import { AuthService } from '@/modules/org/auth/auth.service';
+import type { OrgSession } from '@/modules/org/auth/decorators';
 import { Clock, type IClock } from '@/modules/org/common/clock';
 import { FieldEncryptionService } from '@/modules/org/crypto/field-encryption.service';
 import { RateLimiter } from '@/modules/org/common/rate-limiter';
@@ -48,6 +49,8 @@ export type OrgListItem = {
   invitation?: {
     invitedBy: { displayName: string | null; identity: string | null } | null;
     expiresAt: string;
+    /** the caller's own invited wallet or email, unmasked */
+    target: string;
   };
 };
 
@@ -58,6 +61,29 @@ export type OrgView = {
   createdAt: string;
   purgeAfter: string | null;
 };
+
+const MATCHES_WALLET = `i.target_wallet IN (SELECT wallet_address FROM identities WHERE user_id = $1 AND kind = 'wallet')`;
+
+/**
+ * Invitation `i` is addressed to any identity of the caller ($1 = user id).
+ * A linked email may be stale (the mailbox has a new owner), so on its own
+ * this is enough only together with the mailed token.
+ */
+export const MATCHES_CALLER = `(
+  ${MATCHES_WALLET}
+  OR i.target_email_hash IN (SELECT email_hash FROM identities WHERE user_id = $1 AND kind = 'oidc'))`;
+
+/**
+ * Without the token: any wallet of the caller ($1 = user id), but an email
+ * only through the identity session $4 signed in with.
+ * Accepted residual: a Google account on a third-party address keeps matching
+ * after its mailbox is lost; Google does not re-verify the address.
+ */
+export const MATCHES_SESSION = `(
+  ${MATCHES_WALLET}
+  OR i.target_email_hash = (SELECT idn.email_hash FROM sessions s
+    JOIN identities idn ON idn.id = s.identity_id AND idn.user_id = s.user_id AND idn.kind = 'oidc'
+    WHERE s.id = $4 AND s.user_id = $1))`;
 
 /**
  * Locks the user row (NO KEY UPDATE: member inserts referencing it still
@@ -147,12 +173,12 @@ export class OrgsService {
   }
 
   /**
-   * Orgs where the caller is active, plus pending wallet invitations to one
-   * of their wallets. With
+   * Orgs where the caller is active, plus pending invitations to one of
+   * their wallets or to the email this session signed in with. With
    * `includeDeleted`, also deleted orgs where they hold `org.delete`.
    */
   async list(
-    userId: string,
+    session: Pick<OrgSession, 'userId' | 'sessionId'>,
     includeDeleted: boolean,
   ): Promise<Array<OrgListItem>> {
     const { rows, inviters } = await this.tx.runInOrgTx(async (em) => {
@@ -167,6 +193,8 @@ export class OrgsService {
         membersCount: number | null;
         invitedBy: string | null;
         expiresAt: Date | null;
+        targetWallet: string | null;
+        targetEmailEncrypted: string | null;
       }> = await em.query(
         `SELECT o.id, o.name, o.status, 'active' AS "myStatus", o.purge_after AS "purgeAfter",
            (SELECT r.key FROM role_bindings rb JOIN roles r ON r.id = rb.role_id
@@ -176,7 +204,8 @@ export class OrgsService {
            (SELECT count(*)::int FROM linked_safes ls WHERE ls.org_id = o.id) AS "safesCount",
            (SELECT count(*)::int FROM members x JOIN users u ON u.id = x.user_id AND u.status = 'active'
              WHERE x.org_id = o.id AND x.status = 'active') AS "membersCount",
-           NULL::uuid AS "invitedBy", NULL::timestamptz AS "expiresAt"
+           NULL::uuid AS "invitedBy", NULL::timestamptz AS "expiresAt",
+           NULL::text AS "targetWallet", NULL::text AS "targetEmailEncrypted"
          FROM members m JOIN organizations o ON o.id = m.org_id
          WHERE m.user_id = $1 AND m.status = 'active'
            AND (o.status = 'active' OR ($2 AND EXISTS (
@@ -188,18 +217,17 @@ export class OrgsService {
          -- one row per org: the newest invitation, the one accept-by-id answers
          SELECT * FROM (
            SELECT DISTINCT ON (o.id) o.id, o.name, o.status, 'invited', NULL::timestamptz,
-             NULL, NULL::int, NULL::int, i.invited_by, i.expires_at
+             NULL, NULL::int, NULL::int, i.invited_by, i.expires_at,
+             i.target_wallet::text, i.target_email_encrypted
            FROM invitations i
            JOIN members m ON m.id = i.member_id AND m.status = 'invited'
            JOIN organizations o ON o.id = i.org_id AND o.status = 'active'
            WHERE i.accepted_at IS NULL AND i.declined_at IS NULL AND i.expires_at > $3
-             -- only wallet invitations, the ones answerable by org id (A9);
-             -- email invitations are answered with the mailed token
-             AND i.target_wallet IN (SELECT wallet_address FROM identities WHERE user_id = $1 AND kind = 'wallet')
+             AND ${MATCHES_SESSION}
              AND NOT EXISTS (SELECT 1 FROM members x WHERE x.org_id = o.id AND x.user_id = $1 AND x.status = 'active')
            ORDER BY o.id, i.created_at DESC, i.id) invited
          ORDER BY name, id`,
-        [userId, includeDeleted, this.clock.now()],
+        [session.userId, includeDeleted, this.clock.now(), session.sessionId],
       );
       // per org: an inviter's name shows only while they are its member
       const inviters = new Map<string, PersonRef | null>();
@@ -238,6 +266,9 @@ export class OrgsService {
                     }
                   : null,
                 expiresAt: new Date(r.expiresAt!).toISOString(),
+                target:
+                  r.targetWallet ??
+                  this.encryption.decrypt(r.targetEmailEncrypted!),
               },
             }),
       };

@@ -25,12 +25,16 @@ export type OrgTestApp = AuthTestApp & {
   patch(path: string): request.Test;
   /** Raw invitation token from the last mail sent to `to`. */
   lastInviteToken(to: string): string;
-  /** User with a session; strong now unless `strong: false`. */
+  /**
+   * User with a session; strong now unless `strong: false`. Signed in with the
+   * wallet if there is one, else the email; `signedInWith` picks for both.
+   */
   user(opts?: {
     wallet?: boolean;
     email?: string;
     totp?: boolean;
     strong?: boolean;
+    signedInWith?: 'wallet' | 'email';
   }): Promise<TestUser>;
   /** POST /v1/orgs as `owner`; returns the org id. */
   createOrg(owner: TestUser, name?: string): Promise<string>;
@@ -147,6 +151,14 @@ export async function createOrgTestApp(
           ],
         );
       }
+      const signedInWith =
+        opts.signedInWith ?? (opts.wallet ? 'wallet' : 'email');
+      await t.sql.query(
+        `UPDATE sessions SET identity_id =
+           (SELECT id FROM identities WHERE user_id = $1 AND kind = $2)
+         WHERE user_id = $1`,
+        [seeded.userId, signedInWith === 'wallet' ? 'wallet' : 'oidc'],
+      );
       if (opts.totp) {
         await t.sql.query(
           `INSERT INTO factors (user_id, kind, secret_encrypted, confirmed_at)

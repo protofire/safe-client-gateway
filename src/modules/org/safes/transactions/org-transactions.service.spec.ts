@@ -174,7 +174,13 @@ describe('OrgTransactionsService', () => {
             type: 'bytes',
             value: '0x',
             valueDecoded: [
-              { to, dataDecoded: { method: 'transfer', parameters: [] } },
+              {
+                to,
+                dataDecoded: {
+                  method: 'transfer',
+                  parameters: [{ name: 'to', type: 'address', value: to }],
+                },
+              },
               { to, dataDecoded: null },
             ],
           },
@@ -199,13 +205,72 @@ describe('OrgTransactionsService', () => {
         'transfer',
         null,
       ]);
+      expect(res.items[0].actions?.[0].params).toEqual([
+        { name: 'to', type: 'address', value: to },
+      ]);
+      expect(res.items[0].actions?.[0].paramsTotal).toBe(1);
+      // the outer FULL_MATCH says nothing about the inner calls
+      expect(res.items[0].actions?.[0]).not.toHaveProperty('paramsVerified');
+      expect(res.items[0].actions?.[1]).not.toHaveProperty('params');
+      expect(res.items[0]).not.toHaveProperty('params');
+      expect(res.items[0]).not.toHaveProperty('paramsVerified');
     });
+
+    it.each([
+      ['FULL_MATCH', true],
+      ['PARTIAL_MATCH', false],
+      ['ONLY_FUNCTION_MATCH', false],
+      ['NO_MATCH', false],
+      ['UNKNOWN', false],
+    ])(
+      'a single call carries its own parameters, verified only on a full match: %s',
+      async (accuracy, paramsVerified) => {
+        const parameters = [
+          { name: '_threshold', type: 'uint256', value: '2' },
+        ];
+        const tx = executed(SAFE, 1, T0, { data: settingsData });
+        const { service, repo } = setup({
+          decoder: {
+            getDecodedData: jest.fn(() =>
+              Promise.resolve({
+                method: 'changeThreshold',
+                accuracy,
+                parameters,
+              }),
+            ),
+          } as never,
+        });
+        repo.getMultisigTransactions.mockResolvedValue(page([tx]));
+
+        const res = await service.list('org', 'user', {
+          tab: 'history',
+          limit: 25,
+        });
+
+        expect(res.items[0]).toMatchObject({
+          params: parameters,
+          paramsTotal: 1,
+          paramsVerified,
+          transaction: { id: tx.safeTxHash },
+        });
+      },
+    );
 
     it.each([
       [
         'fewer decoded entries than actions',
-        [{ to: '0x', dataDecoded: { method: 'transfer', parameters: [] } }],
+        [
+          {
+            to: getAddress(numberToHex(0x2001, { size: 20 })),
+            dataDecoded: { method: 'transfer', parameters: [] },
+          },
+        ],
         ['transfer', null],
+      ],
+      [
+        'an entry decoded for another target',
+        [{ to: SAFE, dataDecoded: { method: 'transfer', parameters: [] } }],
+        [null, null],
       ],
       ['valueDecoded is not an array', { not: 'an array' }, [null, null]],
     ])(

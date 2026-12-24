@@ -13,6 +13,7 @@ import { OrgSession, Public } from '@/modules/org/auth/decorators';
 import {
   InvitationsService,
   type InvitationPreview,
+  type Invitee,
 } from '@/modules/org/members/invitations.service';
 import { actor, client, parse } from '@/modules/org/orgs/parse';
 import { OrgApiBody } from '@/modules/org/common/org-api-body.decorator';
@@ -55,7 +56,7 @@ export class InvitationsController {
     @Body() body: unknown,
   ): Promise<{ orgId: string }> {
     const { token } = parse(TokenSchema, body);
-    return this.invitations.acceptByToken(token, actor(req, session.userId));
+    return this.invitations.acceptByToken(token, invitee(req, session));
   }
 
   @Post('invitations/decline')
@@ -67,7 +68,7 @@ export class InvitationsController {
     @Body() body: unknown,
   ): Promise<{ orgId: string }> {
     const { token } = parse(TokenSchema, body);
-    return this.invitations.declineByToken(token, actor(req, session.userId));
+    return this.invitations.declineByToken(token, invitee(req, session));
   }
 
   @Post(':invitedOrgId/members/accept')
@@ -77,10 +78,7 @@ export class InvitationsController {
     @OrgSession() session: OrgSession,
     @Param('invitedOrgId') orgId: string,
   ): Promise<{ orgId: string }> {
-    return this.invitations.acceptById(
-      orgUuid(orgId),
-      actor(req, session.userId),
-    );
+    return this.invitations.acceptById(orgUuid(orgId), invitee(req, session));
   }
 
   @Post(':invitedOrgId/members/decline')
@@ -90,11 +88,12 @@ export class InvitationsController {
     @OrgSession() session: OrgSession,
     @Param('invitedOrgId') orgId: string,
   ): Promise<{ orgId: string }> {
-    return this.invitations.declineById(
-      orgUuid(orgId),
-      actor(req, session.userId),
-    );
+    return this.invitations.declineById(orgUuid(orgId), invitee(req, session));
   }
+}
+
+function invitee(req: Request, session: OrgSession): Invitee {
+  return { ...actor(req, session.userId), sessionId: session.sessionId };
 }
 
 function orgUuid(value: string): string {

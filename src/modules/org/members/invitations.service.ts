@@ -46,7 +46,11 @@ import {
   lockOrgs,
   recheckPermission,
 } from '@/modules/org/orgs/org-lock';
-import { assertOrgLimit } from '@/modules/org/orgs/orgs.service';
+import {
+  assertOrgLimit,
+  MATCHES_CALLER,
+  MATCHES_SESSION,
+} from '@/modules/org/orgs/orgs.service';
 import type { Actor } from '@/modules/org/orgs/parse';
 import { PermissionResolver } from '@/modules/org/permissions/permission.resolver';
 import type { Permission } from '@/modules/org/permissions/permissions';
@@ -72,6 +76,9 @@ export type InvitationPreview = {
   target: string;
 };
 
+/** Who answers an invitation, and in which session. */
+export type Invitee = Actor & { sessionId: string };
+
 export type InviteTarget = { wallet: string } | { email: string };
 
 type Invitation = {
@@ -91,11 +98,6 @@ const INVITATION_COLUMNS = `i.id, i.org_id AS "orgId", i.member_id AS "memberId"
   i.target_kind AS "targetKind", i.target_wallet AS "targetWallet",
   i.target_email_hash AS "targetEmailHash", i.target_email_encrypted AS "targetEmailEncrypted",
   i.expires_at AS "expiresAt", i.accepted_at AS "acceptedAt", i.declined_at AS "declinedAt"`;
-
-// The caller's identities match the invitation target ($1 = user id)
-const MATCHES_CALLER = `(
-  i.target_wallet IN (SELECT wallet_address FROM identities WHERE user_id = $1 AND kind = 'wallet')
-  OR i.target_email_hash IN (SELECT email_hash FROM identities WHERE user_id = $1 AND kind = 'oidc'))`;
 
 function invalidInvitation(): NotFoundException {
   return new NotFoundException({
@@ -358,31 +360,30 @@ export class InvitationsService {
     });
   }
 
-  acceptByToken(token: string, by: Actor): Promise<{ orgId: string }> {
+  acceptByToken(token: string, by: Invitee): Promise<{ orgId: string }> {
     return this.answer('accept', { token }, by);
   }
 
-  declineByToken(token: string, by: Actor): Promise<{ orgId: string }> {
+  declineByToken(token: string, by: Invitee): Promise<{ orgId: string }> {
     return this.answer('decline', { token }, by);
   }
 
-  /** A pending invitation of `orgId` addressed to one of the caller's identities. */
-  acceptById(orgId: string, by: Actor): Promise<{ orgId: string }> {
+  /** A pending invitation of `orgId` addressed to the caller (MATCHES_SESSION). */
+  acceptById(orgId: string, by: Invitee): Promise<{ orgId: string }> {
     return this.answer('accept', { orgId }, by);
   }
 
-  declineById(orgId: string, by: Actor): Promise<{ orgId: string }> {
+  declineById(orgId: string, by: Invitee): Promise<{ orgId: string }> {
     return this.answer('decline', { orgId }, by);
   }
 
   private async answer(
     action: 'accept' | 'decline',
     ref: { token: string } | { orgId: string },
-    by: Actor,
+    by: Invitee,
   ): Promise<{ orgId: string }> {
-    const now = this.clock.now();
     const tokenHash = 'token' in ref ? sha256Hex(ref.token) : null;
-    const invitation = await this.find(ref, tokenHash, by.userId, now);
+    const invitation = await this.find(ref, tokenHash, by);
 
     return this.tx.runInOrgTx(async (em) => {
       const [org] = await lockOrgs(em, [invitation.orgId]);
@@ -400,18 +401,42 @@ export class InvitationsService {
         [by.userId],
       );
       if (caller?.status !== 'active') throw new UnauthorizedException();
+      // Logout and an OIDC sign-in that changes the email do not take the
+      // user lock: these row locks make them wait or show their result here.
+      const [session]: Array<{ expiresAt: Date; idleExpiresAt: Date }> =
+        await em.query(
+          `SELECT expires_at AS "expiresAt", idle_expires_at AS "idleExpiresAt" FROM sessions
+           WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL FOR SHARE`,
+          [by.sessionId, by.userId],
+        );
+      await em.query(`SELECT 1 FROM identities WHERE user_id = $1 FOR SHARE`, [
+        by.userId,
+      ]);
+      // read after the last lock wait, so nothing that expired meanwhile passes
+      const now = this.clock.now();
+      if (!session || session.expiresAt <= now || session.idleExpiresAt <= now)
+        throw new UnauthorizedException();
 
       // A9: single use, decided under the org lock by this conditional update;
-      // by token, a renew committed since find() has rotated it: refused
-      const [[claimed]]: [Array<{ id: string }>, number] = await em.query(
-        `UPDATE invitations SET ${action === 'accept' ? 'accepted_at' : 'declined_at'} = $2, updated_at = $2
-         WHERE id = $1 AND accepted_at IS NULL AND declined_at IS NULL AND expires_at > $2
-           AND ($3::text IS NULL OR token_hash = $3)
-         RETURNING id`,
-        [invitation.id, now, tokenHash],
-      );
+      // by token, a renew committed since find() has rotated it: refused.
+      // `matches`: the identity may have been removed or changed since find()
+      const [[claimed]]: [Array<{ matches: boolean | null }>, number] =
+        await em.query(
+          `UPDATE invitations i SET ${action === 'accept' ? 'accepted_at' : 'declined_at'} = $2, updated_at = $2
+           WHERE i.id = $3 AND i.accepted_at IS NULL AND i.declined_at IS NULL AND i.expires_at > $2
+             ${tokenHash ? 'AND i.token_hash = $4' : ''}
+           RETURNING ${tokenHash ? MATCHES_CALLER : MATCHES_SESSION} AS matches`,
+          [by.userId, now, invitation.id, tokenHash ?? by.sessionId],
+        );
       if (!claimed) {
-        throw invitation.expiresAt <= now ? expired() : invalidInvitation();
+        throw tokenHash && invitation.expiresAt <= now
+          ? expired()
+          : invalidInvitation();
+      }
+      if (!claimed.matches) {
+        throw tokenHash
+          ? this.identityMismatch(invitation)
+          : new NotFoundException();
       }
 
       const [target] = await memberRows(
@@ -421,6 +446,17 @@ export class InvitationsService {
         invitation.memberId,
       );
       if (!target || target.status !== 'invited') throw invalidInvitation();
+      if (action === 'accept') {
+        // the caller's other pending invitations here (wallet and email) go
+        // too: a member removed later could rejoin with them. Not one to a
+        // merely linked email: that mailbox may have a new owner
+        await em.query(
+          `DELETE FROM members m USING invitations i
+           WHERE i.member_id = m.id AND m.org_id = $2 AND m.id <> $3 AND m.status = 'invited'
+             AND i.accepted_at IS NULL AND i.declined_at IS NULL AND ${MATCHES_SESSION}`,
+          [by.userId, invitation.orgId, invitation.memberId, by.sessionId],
+        );
+      }
       const [other]: Array<{ id: string; status: string }> = await em.query(
         `SELECT id, status FROM members WHERE org_id = $1 AND user_id = $2 AND id <> $3`,
         [invitation.orgId, by.userId, invitation.memberId],
@@ -480,20 +516,19 @@ export class InvitationsService {
   private async find(
     ref: { token: string } | { orgId: string },
     tokenHash: string | null,
-    userId: string,
-    now: Date,
+    by: Invitee,
   ): Promise<Invitation> {
+    const now = this.clock.now();
     if (!tokenHash) {
       const [invitation]: Array<Invitation> = await this.tx.runInOrgTx((em) =>
         em.query(
           `SELECT ${INVITATION_COLUMNS} FROM invitations i
            JOIN members m ON m.id = i.member_id AND m.status = 'invited'
            WHERE i.org_id = $2 AND i.accepted_at IS NULL AND i.declined_at IS NULL
-             AND i.expires_at > $3 AND ${MATCHES_CALLER}
-             -- A9: only wallet invitations are answered by org id; email ones need the token
-             AND i.target_kind = 'wallet'
-           ORDER BY i.created_at DESC LIMIT 1`,
-          [userId, (ref as { orgId: string }).orgId, now],
+             AND i.expires_at > $3 AND ${MATCHES_SESSION}
+           -- same order as the orgs list: it shows the invitation answered here
+           ORDER BY i.created_at DESC, i.id LIMIT 1`,
+          [by.userId, (ref as { orgId: string }).orgId, now, by.sessionId],
         ),
       );
       if (!invitation) throw new NotFoundException();
@@ -504,28 +539,30 @@ export class InvitationsService {
         em.query(
           `SELECT ${INVITATION_COLUMNS}, ${MATCHES_CALLER} AS matches
            FROM invitations i WHERE i.token_hash = $2`,
-          [userId, tokenHash],
+          [by.userId, tokenHash],
         ),
       );
     if (!invitation || invitation.acceptedAt || invitation.declinedAt) {
       throw invalidInvitation();
     }
-    if (!invitation.matches) {
-      const identity: MemberIdentity = invitation.targetWallet
-        ? { kind: 'wallet', value: invitation.targetWallet }
-        : {
-            kind: 'email',
-            value: this.encryption.decrypt(invitation.targetEmailEncrypted!),
-          };
-      throw new ForbiddenException({
-        statusCode: 403,
-        message: 'Sign in with the identity this invitation was sent to',
-        code: 'identity_mismatch',
-        target: maskIdentity(identity),
-      });
-    }
+    if (!invitation.matches) throw this.identityMismatch(invitation);
     if (new Date(invitation.expiresAt) <= now) throw expired();
     return invitation;
+  }
+
+  private identityMismatch(invitation: Invitation): ForbiddenException {
+    const identity: MemberIdentity = invitation.targetWallet
+      ? { kind: 'wallet', value: invitation.targetWallet }
+      : {
+          kind: 'email',
+          value: this.encryption.decrypt(invitation.targetEmailEncrypted!),
+        };
+    return new ForbiddenException({
+      statusCode: 403,
+      message: 'Sign in with the identity this invitation was sent to',
+      code: 'identity_mismatch',
+      target: maskIdentity(identity),
+    });
   }
 
   /** Org lock (A9: limits under it) and a fresh members.invite check. */

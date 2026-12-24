@@ -55,7 +55,7 @@ export class OrgsController {
     @Query() query: unknown,
   ): Promise<Array<OrgListItem>> {
     const { includeDeleted } = parse(ListQuerySchema, query);
-    return this.orgs.list(session.userId, includeDeleted === 'true');
+    return this.orgs.list(session, includeDeleted === 'true');
   }
 
   // deleted orgs: only for callers holding org.delete (OrgMemberGuard)
