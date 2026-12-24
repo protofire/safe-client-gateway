@@ -359,6 +359,7 @@ describe('members and invitations (org)', () => {
               identity: `${admin.wallet!.slice(0, 6)}…${admin.wallet!.slice(-4)}`,
             },
             expiresAt: expect.any(String),
+            target: joiner.wallet,
           },
         },
       ]);
@@ -513,33 +514,153 @@ describe('members and invitations (org)', () => {
 
       expect(res.body.code).toBe('last_admin');
     });
+  });
 
-    it('accepts by org id only wallet invitations; email ones need the token (F5)', async () => {
+  describe('email invitations by org id', () => {
+    const answer = (
+      action: 'accept' | 'decline',
+      orgId: string,
+      user: TestUser,
+    ): ReturnType<OrgTestApp['post']> =>
+      t.post(`/v1/orgs/${orgId}/members/${action}`).set('Cookie', user.cookie);
+    const list = async (
+      user: TestUser,
+    ): Promise<
+      Array<{ id: string; myStatus: string; invitation?: { target: string } }>
+    > =>
+      (await t.http().get('/v1/orgs').set('Cookie', user.cookie).expect(200))
+        .body;
+
+    it('lists and accepts one for the verified email only, once', async () => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin, 'Mailed');
+      const to = email();
+      const { memberId, token } = await inviteEmail(orgId, admin, to);
+      const invitee = await t.user({ email: to });
+      const other = await t.user({ wallet: true, email: email() });
+      const noEmail = await t.user({ wallet: true });
+
+      expect(await list(invitee)).toEqual([
+        {
+          id: orgId,
+          name: 'Mailed',
+          status: 'active',
+          myStatus: 'invited',
+          invitation: {
+            invitedBy: { displayName: null, identity: expect.any(String) },
+            expiresAt: expect.any(String),
+            target: to,
+          },
+        },
+      ]);
+      for (const u of [other, noEmail]) {
+        expect(await list(u)).toEqual([]);
+        await answer('accept', orgId, u).expect(404);
+        await answer('decline', orgId, u).expect(404);
+      }
+
+      await answer('accept', orgId, invitee).expect(200, { orgId });
+      expect(await list(invitee)).toMatchObject([
+        { id: orgId, myStatus: 'active', myRole: 'member' },
+      ]);
+      expect(
+        await t.sql.query(
+          `SELECT id, status FROM members WHERE org_id = $1 AND user_id = $2`,
+          [orgId, invitee.userId],
+        ),
+      ).toEqual([{ id: memberId, status: 'active' }]);
+      expect(
+        await t.sql.query(
+          `SELECT actor_user_id AS actor FROM activity_events WHERE org_id = $1 AND type = 'member.joined'`,
+          [orgId],
+        ),
+      ).toEqual([{ actor: invitee.userId }]);
+      await answer('accept', orgId, invitee).expect(404);
+      await accept(invitee, token).expect(404);
+    });
+
+    it('declines one', async () => {
       const admin = await t.user({ wallet: true });
       const orgId = await t.createOrg(admin);
       const to = email();
-      const { token } = await inviteEmail(orgId, admin, to);
+      const { memberId } = await inviteEmail(orgId, admin, to);
       const invitee = await t.user({ email: to });
 
-      expect(
-        (
-          await t
-            .http()
-            .get('/v1/orgs')
-            .set('Cookie', invitee.cookie)
-            .expect(200)
-        ).body,
-      ).toEqual([]);
-      await t
-        .post(`/v1/orgs/${orgId}/members/accept`)
-        .set('Cookie', invitee.cookie)
-        .expect(404);
-      await t
-        .post(`/v1/orgs/${orgId}/members/decline`)
-        .set('Cookie', invitee.cookie)
-        .expect(404);
-      await accept(invitee, token).expect(200);
+      await answer('decline', orgId, invitee).expect(200, { orgId });
+      expect(await list(invitee)).toEqual([]);
+      await answer('accept', orgId, invitee).expect(404);
+      const [member] = await t.sql.query(
+        `SELECT status FROM members WHERE id = $1`,
+        [memberId],
+      );
+      expect(member.status).toBe('declined');
     });
+
+    it.each([
+      [
+        'expired',
+        `UPDATE invitations SET expires_at = now() - interval '1 second' WHERE member_id = $1`,
+      ],
+      [
+        'accepted',
+        `UPDATE invitations SET accepted_at = now() WHERE member_id = $1`,
+      ],
+      ['revoked', `DELETE FROM members WHERE id = $1`],
+      [
+        'of a deleted org',
+        `UPDATE organizations SET status = 'deleted', deleted_at = now(), purge_after = now() + interval '1 day'
+         WHERE id = (SELECT org_id FROM members WHERE id = $1)`,
+      ],
+    ])('neither lists nor answers one that is %s', async (_n, sql) => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin);
+      const to = email();
+      const { memberId } = await inviteEmail(orgId, admin, to);
+      const invitee = await t.user({ email: to });
+      expect(await list(invitee)).toHaveLength(1);
+
+      await t.sql.query(sql, [memberId]);
+
+      expect(await list(invitee)).toEqual([]);
+      await answer('accept', orgId, invitee).expect(404);
+      await answer('decline', orgId, invitee).expect(404);
+    });
+
+    it.each(['wallet', 'email'] as const)(
+      'invited by wallet and by email: lists one row and answers that one, newest %s',
+      async (newest) => {
+        const admin = await t.user({ wallet: true });
+        const orgId = await t.createOrg(admin);
+        const to = email();
+        const invitee = await t.user({ wallet: true, email: to });
+        const { memberId: byEmail } = await inviteEmail(orgId, admin, to);
+        const { body } = await t
+          .post(`/v1/orgs/${orgId}/members/invite`)
+          .set('Cookie', admin.cookie)
+          .send({ wallet: invitee.wallet })
+          .expect(201);
+        const ids = { email: byEmail, wallet: body.id as string };
+        await t.sql.query(
+          `UPDATE invitations SET created_at = now() + interval '1 minute' WHERE member_id = $1`,
+          [ids[newest]],
+        );
+
+        const listed = await list(invitee);
+        expect(listed.map((o) => o.invitation?.target)).toEqual([
+          newest === 'email' ? to : invitee.wallet,
+        ]);
+        await answer('accept', orgId, invitee).expect(200);
+        expect(
+          await t.sql.query(
+            `SELECT id FROM members WHERE org_id = $1 AND user_id = $2 AND status = 'active'`,
+            [orgId, invitee.userId],
+          ),
+        ).toEqual([{ id: ids[newest] }]);
+        expect((await list(invitee)).map((o) => o.myStatus)).toEqual([
+          'active',
+        ]);
+      },
+    );
   });
 
   describe('final gate fixes', () => {

@@ -46,7 +46,10 @@ import {
   lockOrgs,
   recheckPermission,
 } from '@/modules/org/orgs/org-lock';
-import { assertOrgLimit } from '@/modules/org/orgs/orgs.service';
+import {
+  assertOrgLimit,
+  MATCHES_CALLER,
+} from '@/modules/org/orgs/orgs.service';
 import type { Actor } from '@/modules/org/orgs/parse';
 import { PermissionResolver } from '@/modules/org/permissions/permission.resolver';
 import type { Permission } from '@/modules/org/permissions/permissions';
@@ -91,11 +94,6 @@ const INVITATION_COLUMNS = `i.id, i.org_id AS "orgId", i.member_id AS "memberId"
   i.target_kind AS "targetKind", i.target_wallet AS "targetWallet",
   i.target_email_hash AS "targetEmailHash", i.target_email_encrypted AS "targetEmailEncrypted",
   i.expires_at AS "expiresAt", i.accepted_at AS "acceptedAt", i.declined_at AS "declinedAt"`;
-
-// The caller's identities match the invitation target ($1 = user id)
-const MATCHES_CALLER = `(
-  i.target_wallet IN (SELECT wallet_address FROM identities WHERE user_id = $1 AND kind = 'wallet')
-  OR i.target_email_hash IN (SELECT email_hash FROM identities WHERE user_id = $1 AND kind = 'oidc'))`;
 
 function invalidInvitation(): NotFoundException {
   return new NotFoundException({
@@ -490,9 +488,8 @@ export class InvitationsService {
            JOIN members m ON m.id = i.member_id AND m.status = 'invited'
            WHERE i.org_id = $2 AND i.accepted_at IS NULL AND i.declined_at IS NULL
              AND i.expires_at > $3 AND ${MATCHES_CALLER}
-             -- A9: only wallet invitations are answered by org id; email ones need the token
-             AND i.target_kind = 'wallet'
-           ORDER BY i.created_at DESC LIMIT 1`,
+           -- same order as the orgs list: it shows the invitation answered here
+           ORDER BY i.created_at DESC, i.id LIMIT 1`,
           [userId, (ref as { orgId: string }).orgId, now],
         ),
       );
