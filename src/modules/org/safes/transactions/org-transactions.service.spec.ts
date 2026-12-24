@@ -174,7 +174,13 @@ describe('OrgTransactionsService', () => {
             type: 'bytes',
             value: '0x',
             valueDecoded: [
-              { to, dataDecoded: { method: 'transfer', parameters: [] } },
+              {
+                to,
+                dataDecoded: {
+                  method: 'transfer',
+                  parameters: [{ name: 'to', type: 'address', value: to }],
+                },
+              },
               { to, dataDecoded: null },
             ],
           },
@@ -199,7 +205,46 @@ describe('OrgTransactionsService', () => {
         'transfer',
         null,
       ]);
+      expect(res.items[0].actions?.[0].params).toEqual([
+        { name: 'to', type: 'address', value: to },
+      ]);
+      expect(res.items[0].actions?.[1]).not.toHaveProperty('params');
+      expect(res.items[0]).not.toHaveProperty('params');
     });
+
+    it.each([
+      [
+        'decoded',
+        [{ name: '_threshold', type: 'uint256', value: '2' }],
+        [{ name: '_threshold', type: 'uint256', value: '2' }],
+      ],
+      ['malformed', [null], undefined],
+    ])(
+      'a single call carries its own parameters: %s',
+      async (_n, parameters, params) => {
+        const tx = executed(SAFE, 1, T0, { data: settingsData });
+        const { service, repo } = setup({
+          decoder: {
+            getDecodedData: jest.fn(() =>
+              Promise.resolve({
+                method: 'changeThreshold',
+                accuracy: 'FULL_MATCH',
+                parameters,
+              }),
+            ),
+          } as never,
+        });
+        repo.getMultisigTransactions.mockResolvedValue(page([tx]));
+
+        const res = await service.list('org', 'user', {
+          tab: 'history',
+          limit: 25,
+        });
+
+        expect(res.items[0].params).toEqual(params);
+        expect(res.items[0].transaction).toEqual({ id: tx.safeTxHash });
+      },
+    );
 
     it.each([
       [
