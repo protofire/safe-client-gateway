@@ -208,27 +208,33 @@ describe('OrgTransactionsService', () => {
       expect(res.items[0].actions?.[0].params).toEqual([
         { name: 'to', type: 'address', value: to },
       ]);
+      expect(res.items[0].actions?.[0].paramsTotal).toBe(1);
+      // the outer FULL_MATCH says nothing about the inner calls
+      expect(res.items[0].actions?.[0]).not.toHaveProperty('paramsVerified');
       expect(res.items[0].actions?.[1]).not.toHaveProperty('params');
       expect(res.items[0]).not.toHaveProperty('params');
+      expect(res.items[0]).not.toHaveProperty('paramsVerified');
     });
 
     it.each([
-      [
-        'decoded',
-        [{ name: '_threshold', type: 'uint256', value: '2' }],
-        [{ name: '_threshold', type: 'uint256', value: '2' }],
-      ],
-      ['malformed', [null], undefined],
+      ['FULL_MATCH', true],
+      ['PARTIAL_MATCH', false],
+      ['ONLY_FUNCTION_MATCH', false],
+      ['NO_MATCH', false],
+      ['UNKNOWN', false],
     ])(
-      'a single call carries its own parameters: %s',
-      async (_n, parameters, params) => {
+      'a single call carries its own parameters, verified only on a full match: %s',
+      async (accuracy, paramsVerified) => {
+        const parameters = [
+          { name: '_threshold', type: 'uint256', value: '2' },
+        ];
         const tx = executed(SAFE, 1, T0, { data: settingsData });
         const { service, repo } = setup({
           decoder: {
             getDecodedData: jest.fn(() =>
               Promise.resolve({
                 method: 'changeThreshold',
-                accuracy: 'FULL_MATCH',
+                accuracy,
                 parameters,
               }),
             ),
@@ -241,8 +247,12 @@ describe('OrgTransactionsService', () => {
           limit: 25,
         });
 
-        expect(res.items[0].params).toEqual(params);
-        expect(res.items[0].transaction).toEqual({ id: tx.safeTxHash });
+        expect(res.items[0]).toMatchObject({
+          params: parameters,
+          paramsTotal: 1,
+          paramsVerified,
+          transaction: { id: tx.safeTxHash },
+        });
       },
     );
 

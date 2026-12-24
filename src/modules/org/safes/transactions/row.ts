@@ -1,6 +1,8 @@
 import type { Address, Hex } from 'viem';
 import type { MultisigTransaction } from '@/modules/safe/domain/entities/multisig-transaction.entity';
 import type { Transaction } from '@/modules/transactions/routes/entities/transaction.entity';
+import type { IDataDecoderRepository } from '@/modules/data-decoder/domain/v2/data-decoder.repository.interface';
+import { INVISIBLE } from '@/modules/org/common/display-text';
 import type { LinkedSafeRow } from '@/modules/org/safes/linked-safes.service';
 import { txKind, type Kind } from '@/modules/org/safes/transactions/tx-kind';
 import { unpackMultiSend } from '@/modules/org/common/multisend';
@@ -9,6 +11,11 @@ export const MAX_ACTIONS = 50;
 
 const MAX_PARAMS = 8;
 const MAX_PARAM_LENGTH = 200;
+const ALL_INVISIBLE = new RegExp(INVISIBLE, 'gu');
+
+export type DataDecoded = Awaited<
+  ReturnType<IDataDecoderRepository['getDecodedData']>
+>;
 
 /** A decoded call parameter for display: untrusted text, at most 200 characters each. */
 export type CallParam = { name: string; type: string; value: string };
@@ -21,8 +28,13 @@ export type BatchAction = {
   /** inner call data is non-empty */
   hasData: boolean;
   method: string | null;
-  /** first 8 top-level parameters; absent when the call is not decoded */
+  /**
+   * First 8 top-level parameters; absent when the call is not decoded. Never
+   * verified: the decoder gives no accuracy for inner calls, the ABI may be a guess.
+   */
   params?: Array<CallParam>;
+  /** beside `params`: real count of parameters */
+  paramsTotal?: number;
 };
 
 export type MultisigRow = {
@@ -52,6 +64,10 @@ export type MultisigRow = {
   actionsTotal: number | null;
   /** not batch: first 8 top-level parameters of the call; absent when not decoded */
   params?: Array<CallParam>;
+  /** beside `params`: real count of parameters */
+  paramsTotal?: number;
+  /** beside `params`: true only when decoded with the ABI of this contract on this chain, not a guessed one */
+  paramsVerified?: boolean;
   threshold: number;
   proposer: Address | null;
   submittedAt: string;
@@ -98,30 +114,29 @@ export const multisigId = (tx: MultisigTransaction): string =>
 export const rowKey = (linkedSafeId: string, id: string): string =>
   `${linkedSafeId} ${id}`;
 
-/** One line without control/format characters (bidi tricks); arrays and tuples as JSON; cut with `…`. */
+/** One line without invisible characters (bidi tricks); arrays and tuples as JSON; cut with `…`. */
 function paramText(value: unknown): string {
   const text = (
     typeof value === 'string' ? value : (JSON.stringify(value) ?? '')
-  ).replace(/[\p{Cc}\p{Cf}]/gu, '');
+  ).replace(ALL_INVISIBLE, '');
   return text.length > MAX_PARAM_LENGTH
     ? `${text.slice(0, MAX_PARAM_LENGTH - 1)}…`
     : text;
 }
 
-/** `{ params }` of a decoded call, `{}` when it is missing or malformed; never throws. */
-export function callParams(decoded: unknown): { params?: Array<CallParam> } {
-  try {
-    const { parameters } = decoded as { parameters: Array<CallParam> };
-    return {
-      params: parameters.slice(0, MAX_PARAMS).map((p) => ({
-        name: paramText(p.name),
-        type: paramText(p.type),
-        value: paramText(p.value),
-      })),
-    };
-  } catch {
-    return {};
-  }
+/** Parameters of a decoded call for display; `{}` when it has none to show. */
+export function callParams(
+  decoded: Omit<DataDecoded, 'accuracy'> | null | undefined,
+): Pick<BatchAction, 'params' | 'paramsTotal'> {
+  if (!decoded?.parameters) return {};
+  return {
+    params: decoded.parameters.slice(0, MAX_PARAMS).map((p) => ({
+      name: paramText(p.name),
+      type: paramText(p.type),
+      value: paramText(p.value),
+    })),
+    paramsTotal: decoded.parameters.length,
+  };
 }
 
 /** Batch inner calls of an emitted row; `method` is filled later. */

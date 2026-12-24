@@ -39,6 +39,7 @@ import {
 } from '@/modules/org/safes/transactions/queue-page';
 import {
   callParams,
+  type DataDecoded,
   multisigId,
   rowKey,
   type MultisigRow,
@@ -112,17 +113,22 @@ export type ListResponse = {
  */
 function withMethods(
   row: MultisigRow,
-  decoded: { parameters?: Array<{ valueDecoded?: unknown }> | null } | null,
+  decoded: DataDecoded | null,
 ): MultisigRow {
+  if (row.kind !== 'batch') {
+    const own = callParams(decoded);
+    return {
+      ...row,
+      ...own,
+      ...(own.params && { paramsVerified: decoded?.accuracy === 'FULL_MATCH' }),
+    };
+  }
   const inner = decoded?.parameters?.[0]?.valueDecoded;
-  if (row.kind !== 'batch') return { ...row, ...callParams(decoded) };
   if (!row.actions || !Array.isArray(inner)) return row;
   return {
     ...row,
     actions: row.actions.map((a, i) => {
-      const call = (
-        inner[i] as { dataDecoded?: { method?: string } | null } | undefined
-      )?.dataDecoded;
+      const call = inner[i]?.dataDecoded;
       return { ...a, method: call?.method ?? null, ...callParams(call) };
     }),
   };

@@ -122,10 +122,18 @@ describe('toRow raw fields', () => {
 });
 
 describe('callParams', () => {
+  const call = (
+    ...list: Array<unknown>
+  ): NonNullable<Parameters<typeof callParams>[0]> => ({
+    method: 'm',
+    parameters: list.map((value) => ({
+      name: 'p',
+      type: 't',
+      value: value as Required<unknown>,
+    })),
+  });
   const values = (...list: Array<unknown>): Array<string> | undefined =>
-    callParams({
-      parameters: list.map((value) => ({ name: 'p', type: 't', value })),
-    }).params?.map((p) => p.value);
+    callParams(call(...list)).params?.map((p) => p.value);
 
   it('gives strings: scalars as they are, arrays and tuples as JSON', () => {
     expect(
@@ -133,9 +141,10 @@ describe('callParams', () => {
     ).toEqual([addr(1), '10', '7', 'true', 'null', '', '["1",["2",false]]']);
   });
 
-  it('caps the count at 8 and every text at 200 characters', () => {
+  it('caps the count at 8 with the real total, and every text at 200 characters', () => {
     const long = `0x${'ab'.repeat(500)}`;
-    const { params } = callParams({
+    const { params, paramsTotal } = callParams({
+      method: 'm',
       parameters: Array.from({ length: 12 }, () => ({
         name: long,
         type: long,
@@ -143,6 +152,7 @@ describe('callParams', () => {
       })),
     });
     expect(params).toHaveLength(8);
+    expect(paramsTotal).toBe(12);
     for (const text of Object.values(params![0])) {
       expect(text).toHaveLength(200);
       expect(text.endsWith('…')).toBe(true);
@@ -150,23 +160,18 @@ describe('callParams', () => {
     expect(values('x'.repeat(200))).toEqual(['x'.repeat(200)]);
   });
 
-  it('drops control and bidi characters', () => {
-    expect(values('a\u202Eb\nc')).toEqual(['abc']);
+  it('drops every invisible character: controls, bidi, separators, fillers', () => {
+    expect(
+      values('a\u202Eb\nc\u2028d\u2029e\u3164f\uFE0Fg\u034Fh\u2800i'),
+    ).toEqual(['abcdefghi']);
   });
 
-  it('is empty for no parameters, absent for a missing or malformed decode', () => {
-    expect(callParams({ parameters: [] })).toEqual({ params: [] });
-    const cyclic: Array<unknown> = [];
-    cyclic.push(cyclic);
+  it('is empty for no parameters, absent for a call that is not decoded', () => {
+    expect(callParams(call())).toEqual({ params: [], paramsTotal: 0 });
     for (const decoded of [
       null,
       undefined,
-      'text',
-      {},
-      { parameters: null },
-      { parameters: 'text' },
-      { parameters: [null] },
-      { parameters: [{ name: 'p', type: 't', value: cyclic }] },
+      { method: 'm', parameters: null },
     ]) {
       expect(callParams(decoded)).toEqual({});
     }
