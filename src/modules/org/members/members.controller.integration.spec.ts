@@ -632,7 +632,11 @@ describe('members and invitations (org)', () => {
         const admin = await t.user({ wallet: true });
         const orgId = await t.createOrg(admin);
         const to = email();
-        const invitee = await t.user({ wallet: true, email: to });
+        const invitee = await t.user({
+          wallet: true,
+          email: to,
+          signedInWith: 'email',
+        });
         const { memberId: byEmail } = await inviteEmail(orgId, admin, to);
         const { body } = await t
           .post(`/v1/orgs/${orgId}/members/invite`)
@@ -656,11 +660,185 @@ describe('members and invitations (org)', () => {
             [orgId, invitee.userId],
           ),
         ).toEqual([{ id: ids[newest] }]);
+        // the other invitation is gone: it cannot bring a removed member back
+        expect(
+          await t.sql.query(
+            `SELECT 1 FROM members WHERE org_id = $1 AND status = 'invited'`,
+            [orgId],
+          ),
+        ).toEqual([]);
         expect((await list(invitee)).map((o) => o.myStatus)).toEqual([
           'active',
         ]);
       },
     );
+  });
+
+  describe('email identity of the session (review 2026-12-24)', () => {
+    const answer = (
+      action: 'accept' | 'decline',
+      orgId: string,
+      user: TestUser,
+    ): ReturnType<OrgTestApp['post']> =>
+      t.post(`/v1/orgs/${orgId}/members/${action}`).set('Cookie', user.cookie);
+    const listed = async (user: TestUser): Promise<Array<string>> =>
+      (
+        (await t.http().get('/v1/orgs').set('Cookie', user.cookie).expect(200))
+          .body as Array<{ id: string }>
+      ).map((o) => o.id);
+    const inviteWallet = (
+      orgId: string,
+      admin: TestUser,
+      wallet: string | null,
+    ): ReturnType<OrgTestApp['post']> =>
+      t
+        .post(`/v1/orgs/${orgId}/members/invite`)
+        .set('Cookie', admin.cookie)
+        .send({ wallet })
+        .expect(201);
+    const statuses = async (orgId: string): Promise<Array<string>> => {
+      const rows: Array<{ status: string }> = await t.sql.query(
+        `SELECT status FROM members WHERE org_id = $1 ORDER BY status`,
+        [orgId],
+      );
+      return rows.map((m) => m.status);
+    };
+
+    it('a wallet session with a linked email neither lists nor answers its invitation by id; the mailed token works', async () => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin);
+      const to = email();
+      const { token } = await inviteEmail(orgId, admin, to);
+      const user = await t.user({ wallet: true, email: to });
+
+      expect(await listed(user)).toEqual([]);
+      await answer('accept', orgId, user).expect(404);
+      await answer('decline', orgId, user).expect(404);
+      expect(await statuses(orgId)).toEqual(['active', 'invited']);
+
+      await accept(user, token).expect(200, { orgId });
+    });
+
+    it('a session without a known identity matches no email invitation', async () => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin);
+      const to = email();
+      await inviteEmail(orgId, admin, to);
+      const user = await t.user({ email: to });
+      expect(await listed(user)).toEqual([orgId]);
+
+      await t.sql.query(
+        `UPDATE sessions SET identity_id = NULL WHERE user_id = $1`,
+        [user.userId],
+      );
+
+      expect(await listed(user)).toEqual([]);
+      await answer('accept', orgId, user).expect(404);
+    });
+
+    it('an email session also lists and answers a wallet invitation', async () => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin);
+      const user = await t.user({
+        wallet: true,
+        email: email(),
+        signedInWith: 'email',
+      });
+      await inviteWallet(orgId, admin, user.wallet);
+
+      expect(await listed(user)).toEqual([orgId]);
+      await answer('accept', orgId, user).expect(200, { orgId });
+    });
+
+    const REMOVED = `DELETE FROM identities WHERE user_id = $1 AND kind = 'oidc'`;
+    const CHANGED = `UPDATE identities SET email_hash = 'other' WHERE user_id = $1 AND kind = 'oidc'`;
+    const REVOKED = `UPDATE sessions SET revoked_at = now() WHERE user_id = $1`;
+    it.each([
+      ['accept', 'id', 'identity removed', REMOVED, 404, undefined],
+      ['decline', 'id', 'identity removed', REMOVED, 404, undefined],
+      [
+        'accept',
+        'token',
+        'identity removed',
+        REMOVED,
+        403,
+        'identity_mismatch',
+      ],
+      ['accept', 'id', 'email changed', CHANGED, 404, undefined],
+      ['accept', 'token', 'session revoked', REVOKED, 401, undefined],
+    ] as const)(
+      'refuses to %s by %s: %s while it waited on the org lock',
+      async (action, by, _n, sql, status, code) => {
+        const admin = await t.user({ wallet: true });
+        const orgId = await t.createOrg(admin);
+        const to = email();
+        const { token } = await inviteEmail(orgId, admin, to);
+        const user = await t.user({
+          wallet: true,
+          email: to,
+          signedInWith: 'email',
+        });
+        const lock = await t.holdOrgLock(orgId);
+        let pending:
+          | Promise<{ status: number; body: { code?: string } }>
+          | undefined;
+        try {
+          pending = (
+            by === 'id' ? answer(action, orgId, user) : accept(user, token)
+          ).then((r) => r);
+          await lock.blocked();
+        } finally {
+          await lock.release(async (q) => {
+            await q.query(sql, [user.userId]);
+          });
+        }
+
+        const res = await pending;
+        expect(res.status).toBe(status);
+        expect(res.body.code).toBe(code);
+        expect(await statuses(orgId)).toEqual(['active', 'invited']);
+      },
+    );
+
+    it('answers 410 to a token that expired while it waited on the org lock', async () => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin);
+      const to = email();
+      const { memberId, token } = await inviteEmail(orgId, admin, to);
+      const user = await t.user({ email: to });
+      await t.sql.query(
+        `UPDATE invitations SET expires_at = now() + interval '2 seconds' WHERE member_id = $1`,
+        [memberId],
+      );
+      const lock = await t.holdOrgLock(orgId);
+      let pending: Promise<{ status: number }> | undefined;
+      try {
+        pending = accept(user, token).then((r) => r);
+        await lock.blocked();
+        await new Promise((r) => setTimeout(r, 2_000));
+      } finally {
+        await lock.release();
+      }
+      expect((await pending).status).toBe(410);
+    });
+
+    it('accepting drops only the other pending invitations of the same caller and org', async () => {
+      const admin = await t.user({ wallet: true });
+      const orgId = await t.createOrg(admin);
+      const otherOrg = await t.createOrg(admin, 'Other');
+      const to = email();
+      const user = await t.user({ wallet: true, email: to });
+      const { token } = await inviteEmail(orgId, admin, to);
+      await inviteEmail(orgId, admin, email());
+      await inviteEmail(otherOrg, admin, to);
+      await inviteWallet(orgId, admin, user.wallet);
+
+      await answer('accept', orgId, user).expect(200);
+
+      expect(await statuses(orgId)).toEqual(['active', 'active', 'invited']);
+      expect(await statuses(otherOrg)).toEqual(['active', 'invited']);
+      await accept(user, token).expect(404);
+    });
   });
 
   describe('final gate fixes', () => {
